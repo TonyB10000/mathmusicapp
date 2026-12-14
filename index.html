@@ -64,9 +64,10 @@
           <span id="pianoStatusBadge" class="text-[10px] px-1.5 py-0.5 rounded-md bg-slate-800 border border-slate-700 text-amber-300 mono">
             🎹 C5 Standby
           </span>
+          <span id="importedScoreBadge" class="hidden text-[10px] px-1.5 py-0.5 rounded-md bg-fuchsia-950/80 border border-fuchsia-600/50 text-fuchsia-200 mono truncate max-w-[220px]" title=""></span>
         </div>
         <p class="text-[10px] text-slate-400 mt-0.5">
-          Continuous Pitch Plane (p ∈ ℝ) • Melody Shaping Tool • Yamaha C5 Grand Piano
+          Continuous Pitch Plane (p ∈ ℝ) • Melody Shaping Tool • Yamaha C5 • MusicXML Import
         </p>
       </div>
     </div>
@@ -106,8 +107,8 @@
         <option value="odeToJoy">5. Beethoven: Ode to Joy (Expressive 4-Voice)</option>
       </select>
 
-      <input id="fileImportInput" type="file" accept=".json,application/json" class="hidden" />
-      <button id="btnImport" class="px-2.5 py-1.5 rounded-lg bg-slate-800 hover:bg-slate-700 border border-slate-700 text-slate-200 text-xs font-medium transition" title="Load a saved .json Vector Score">
+      <input id="fileImportInput" type="file" accept=".json,.musicxml,.xml,.mxl,application/json,application/xml,text/xml,application/vnd.recordare.musicxml+xml,application/vnd.recordare.musicxml" class="hidden" />
+      <button id="btnImport" class="px-2.5 py-1.5 rounded-lg bg-slate-800 hover:bg-slate-700 border border-slate-700 text-slate-200 text-xs font-medium transition" title="Import .json Vector Score or MusicXML (.musicxml, .xml, .mxl)">
         📂 Import
       </button>
       <button id="btnExport" class="px-2.5 py-1.5 rounded-lg bg-slate-800 hover:bg-slate-700 border border-slate-700 text-slate-200 text-xs font-medium transition" title="Save current Vector Score as .json">
@@ -1396,6 +1397,9 @@
       analyser: null,
       bus: null,
       activeStoppers: new Set(),
+      schedQueue: [],
+      schedCursor: 0,
+      schedTimer: null,
 
       init() {
         if (this.ctx) {
@@ -1414,6 +1418,12 @@
       },
 
       stopAllVoices() {
+        if (this.schedTimer) {
+          clearInterval(this.schedTimer);
+          this.schedTimer = null;
+        }
+        this.schedQueue = [];
+        this.schedCursor = 0;
         for (const stopFn of this.activeStoppers) {
           try { stopFn(); } catch (_) {}
         }
@@ -1430,6 +1440,33 @@
       return !v.muted;
     }
 
+    /**
+     * Rolling lookahead scheduler so large multi-thousand-note MusicXML scores
+     * start playing instantaneously without overwhelming Web Audio node limits.
+     */
+    function pumpPlaybackSchedule() {
+      if (!state.isPlaying || !liveAudio.ctx) return;
+      const elapsedReal = Math.max(0, liveAudio.ctx.currentTime - state.playStartAudioTime) + state.playOffsetRealSec;
+      const horizonReal = elapsedReal + 1.85;
+      const queue = liveAudio.schedQueue;
+
+      while (liveAudio.schedCursor < queue.length) {
+        const item = queue[liveAudio.schedCursor];
+        if (item.r0 > horizonReal) break;
+        liveAudio.schedCursor++;
+
+        const audioWhen = state.playStartAudioTime + (item.r0 - state.playOffsetRealSec);
+        if (audioWhen + item.realDur < liveAudio.ctx.currentTime - 0.04) continue;
+
+        synthesizeVectorEvent(liveAudio.ctx, liveAudio.bus.input, item.vec, audioWhen, item.realDur, {
+          pan: VOICE_META[item.vIdx].pan,
+          mutation: state.mutation,
+          gridMode: state.pitchGrid,
+          stopperSet: liveAudio.activeStoppers
+        });
+      }
+    }
+
     function startPlayback(fromConductorSec = state.currentConductorScoreSec) {
       liveAudio.init();
       liveAudio.stopAllVoices();
@@ -1444,6 +1481,7 @@
       state.playOffsetRealSec = startReal;
       state.currentConductorScoreSec = startScore;
 
+      const queue = [];
       for (const vec of state.vectors) {
         const vIdx = Math.max(0, Math.min(3, Number(vec.voice ?? 0)));
         if (!isVoiceAudible(vIdx)) continue;
@@ -1462,15 +1500,19 @@
         const r1 = activeTimeMap.scoreToReal(Math.min(state.scoreDuration + 2, condT1));
         if (r0 < startReal - 0.01) continue;
 
-        const audioWhen = now + (r0 - startReal);
-        const realDur = Math.max(0.06, r1 - r0);
-        synthesizeVectorEvent(liveAudio.ctx, liveAudio.bus.input, vec, audioWhen, realDur, {
-          pan: VOICE_META[vIdx].pan,
-          mutation: state.mutation,
-          gridMode: state.pitchGrid,
-          stopperSet: liveAudio.activeStoppers
+        queue.push({
+          vec,
+          vIdx,
+          r0,
+          realDur: Math.max(0.06, r1 - r0)
         });
       }
+
+      queue.sort((a, b) => a.r0 - b.r0);
+      liveAudio.schedQueue = queue;
+      liveAudio.schedCursor = 0;
+      pumpPlaybackSchedule();
+      liveAudio.schedTimer = setInterval(pumpPlaybackSchedule, 180);
       updatePlayButtons();
     }
 
@@ -1586,7 +1628,7 @@
         }
         const tMap = buildTempoTimeMap(state.scoreDuration);
         const tailSec = 2.4;
-        const totalSec = Math.min(180, Math.max(2.0, tMap.totalRealSec + tailSec));
+        const totalSec = Math.min(600, Math.max(2.0, tMap.totalRealSec + tailSec));
         const sr = 44100;
         const offline = new OfflineAudioContext(2, Math.ceil(totalSec * sr), sr);
         const bus = createMasterBus(offline, offline.destination, state.masterVol, state.hallReverb);
@@ -2393,16 +2435,21 @@
       const muted = !isVoiceAudible(vIdx);
       const alpha = muted ? 0.25 : 1.0;
 
-      ctx.save();
-      ctx.globalAlpha = alpha;
-
       const t0 = Number(vec.t0 ?? 0);
       const p0 = Number(vec.p0 ?? 4.0);
       const x0 = timeToX(t0, w);
+      if (x0 > w + 24) return;
       const y0 = pitchToY(p0, h);
+
+      ctx.save();
+      ctx.globalAlpha = alpha;
 
       // A. Dirac Delta Punch δ(t)
       if (vec.type === "delta") {
+        if (x0 < RULER_LEFT_W - 24) {
+          ctx.restore();
+          return;
+        }
         ctx.strokeStyle = isSelected ? "#ffffff" : "#f43f5e";
         ctx.lineWidth = isSelected ? 3 : 2;
         ctx.beginPath();
@@ -2426,6 +2473,10 @@
       if (vec.type === "point" || (vec.type === "melodyShape" && vec.isPoint)) {
         const dur = Math.max(0.16, Number(vec.noteDur ?? (vec.t1 > t0 ? vec.t1 - t0 : 0.30)));
         const xEnd = timeToX(t0 + dur, w);
+        if (xEnd < RULER_LEFT_W - 20) {
+          ctx.restore();
+          return;
+        }
 
         // Decaying sustain tail
         const grad = ctx.createLinearGradient(x0, y0, xEnd, y0);
@@ -2485,68 +2536,68 @@
         ctx.restore();
       }
 
-      // 2. Smooth Dynamic-Thickness Mathematical Ribbon
-      const pixelSpan = Math.max(16, Math.min(260, Math.ceil(Math.abs(x1 - x0) / 3)));
+      // 2. Smooth Dynamic-Thickness Mathematical Ribbon (with fast 2-endpoint quad path for unmodulated Step/Ramp)
       const topPts = [];
       const botPts = [];
       const centerPts = [];
+      const isSimpleLinear = (vec.type === "step" || vec.type === "ramp") && !(Number(vec.modDepth) > 0);
 
-      for (let i = 0; i <= pixelSpan; i++) {
-        const u = i / pixelSpan;
-        const s = t0 + u * (t1 - t0);
-        const p = evalVectorPitch(vec, s);
-        const amp = evalVectorAmp(vec, s);
-        const halfThick = 1.6 + (amp / 100) * 5.2;
-        const px = timeToX(s, w);
-        const py = pitchToY(p, h);
-        centerPts.push([px, py]);
-        topPts.push([px, py - halfThick]);
-        botPts.push([px, py + halfThick]);
+      if (isSimpleLinear) {
+        const p1 = vec.type === "step" ? p0 : Number(vec.p1 ?? p0);
+        const y1 = pitchToY(p1, h);
+        const ht0 = 1.6 + (Number(vec.a0 ?? 80) / 100) * 5.2;
+        const ht1 = 1.6 + (Number(vec.a1 ?? vec.a0 ?? 80) / 100) * 5.2;
+        centerPts.push([x0, y0], [x1, y1]);
+        topPts.push([x0, y0 - ht0], [x1, y1 - ht1]);
+        botPts.push([x0, y0 + ht0], [x1, y1 + ht1]);
+      } else {
+        const pixelSpan = Math.max(16, Math.min(260, Math.ceil(Math.abs(x1 - x0) / 3)));
+        for (let i = 0; i <= pixelSpan; i++) {
+          const u = i / pixelSpan;
+          const s = t0 + u * (t1 - t0);
+          const p = evalVectorPitch(vec, s);
+          const amp = evalVectorAmp(vec, s);
+          const halfThick = 1.6 + (amp / 100) * 5.2;
+          const px = timeToX(s, w);
+          const py = pitchToY(p, h);
+          centerPts.push([px, py]);
+          topPts.push([px, py - halfThick]);
+          botPts.push([px, py + halfThick]);
+        }
       }
 
-      ctx.fillStyle = meta.fill;
-      ctx.beginPath();
-      for (let i = 0; i < topPts.length; i++) {
-        if (i === 0) ctx.moveTo(topPts[i][0], topPts[i][1]);
-        else ctx.lineTo(topPts[i][0], topPts[i][1]);
-      }
-      for (let i = botPts.length - 1; i >= 0; i--) {
-        ctx.lineTo(botPts[i][0], botPts[i][1]);
-      }
-      ctx.closePath();
-      ctx.fill();
+      // 3. Render Dynamic-Thickness Ribbon Polygon, Centerline & Audition Tracer
+      if (topPts.length >= 2) {
+        ctx.fillStyle = meta.fill;
+        ctx.beginPath();
+        ctx.moveTo(topPts[0][0], topPts[0][1]);
+        for (let i = 1; i < topPts.length; i++) ctx.lineTo(topPts[i][0], topPts[i][1]);
+        for (let i = botPts.length - 1; i >= 0; i--) ctx.lineTo(botPts[i][0], botPts[i][1]);
+        ctx.closePath();
+        ctx.fill();
 
-      ctx.strokeStyle = isSelected ? "#ffffff" : meta.color;
-      ctx.lineWidth = isSelected ? 2.4 : 1.8;
-      ctx.beginPath();
-      for (let i = 0; i < centerPts.length; i++) {
-        if (i === 0) ctx.moveTo(centerPts[i][0], centerPts[i][1]);
-        else ctx.lineTo(centerPts[i][0], centerPts[i][1]);
+        ctx.strokeStyle = isSelected ? "#ffffff" : meta.color;
+        ctx.lineWidth = isSelected ? 2.4 : 1.7;
+        ctx.beginPath();
+        ctx.moveTo(centerPts[0][0], centerPts[0][1]);
+        for (let i = 1; i < centerPts.length; i++) ctx.lineTo(centerPts[i][0], centerPts[i][1]);
+        ctx.stroke();
       }
-      ctx.stroke();
 
-      // 3. Audition Animated Spark Dot (when ▶ Audition is clicked)
       if (state.auditionAnim && state.auditionAnim.vecId === vec.id) {
         const prog = (nowMs - state.auditionAnim.startRealMs) / Math.max(1, state.auditionAnim.durMs);
         if (prog >= 0 && prog <= 1) {
-          const sNow = t0 + prog * (t1 - t0);
-          let pNow = evalVectorPitch(vec, sNow);
+          const sAud = t0 + prog * (t1 - t0);
+          let pAud = evalVectorPitch(vec, sAud);
           if (vec.type === "melodyShape" && state.pitchGrid !== "free") {
-            const qSteps = quantizeMelodyShape(vec, state.pitchGrid);
-            const hit = qSteps.find(st => sNow >= st.t0 && sNow <= st.t1) || qSteps[qSteps.length - 1];
-            if (hit) pNow = hit.p;
+            pAud = snapPitchToGrid(pAud, state.pitchGrid);
           }
-          const ax = timeToX(sNow, w);
-          const ay = pitchToY(pNow, h);
-          ctx.fillStyle = "#34d399";
+          const ax = timeToX(sAud, w);
+          const ay = pitchToY(pAud, h);
+          ctx.fillStyle = "#fde047";
           ctx.beginPath();
-          ctx.arc(ax, ay, 6.5, 0, Math.PI * 2);
+          ctx.arc(ax, ay, 6, 0, Math.PI * 2);
           ctx.fill();
-          ctx.strokeStyle = "#ffffff";
-          ctx.lineWidth = 2;
-          ctx.stroke();
-        } else {
-          state.auditionAnim = null;
         }
       }
 
@@ -3064,12 +3115,14 @@
       for (let i = state.vectors.length - 1; i >= 0; i--) {
         const v = state.vectors[i];
         const x0 = timeToX(v.t0, w);
+        if (x0 > w + 15) continue;
         const y0 = pitchToY(v.p0, h);
         if (v.type === "point" || v.type === "delta" || (v.type === "melodyShape" && v.isPoint)) {
           if (Math.hypot(mx - x0, my - y0) <= 11) return { kind: "body", vec: v };
           continue;
         }
         const x1 = timeToX(v.t1, w);
+        if (x1 < RULER_LEFT_W - 15) continue;
         if (mx >= Math.min(x0, x1) - 6 && mx <= Math.max(x0, x1) + 6) {
           const s = xToTime(mx, w);
           const py = pitchToY(evalVectorPitch(v, s), h);
@@ -3492,21 +3545,46 @@
       document.getElementById("playLabel").textContent = state.isPlaying ? "Pause" : "Play";
     }
 
-    function setActiveTool(toolName) {
-      state.tool = toolName;
+    function setActiveTool(tool) {
+      state.tool = tool;
       state.shaperMode = null;
       document.querySelectorAll(".tool-btn").forEach(btn => {
-        const active = btn.dataset.tool === toolName;
-        btn.className = active
-          ? "tool-btn px-2.5 py-1 rounded-md font-semibold bg-cyan-500 text-slate-950 transition"
-          : "tool-btn px-2 py-1 rounded-md font-medium text-slate-300 hover:bg-slate-800 transition";
+        const active = btn.dataset.tool === tool;
+        if (btn.dataset.tool === "melodyShape") {
+          btn.className = active
+            ? "tool-btn px-2.5 py-1 rounded-md font-semibold bg-cyan-500 text-slate-950 transition"
+            : "tool-btn px-2.5 py-1 rounded-md font-medium text-slate-300 hover:bg-slate-800 transition";
+        } else if (btn.dataset.tool === "select") {
+          btn.className = active
+            ? "tool-btn px-2.5 py-1 rounded-md font-semibold bg-emerald-400 text-slate-950 transition"
+            : "tool-btn px-2.5 py-1 rounded-md font-medium text-slate-300 hover:bg-slate-800 transition";
+        } else {
+          btn.className = active
+            ? "tool-btn px-2 py-1 rounded-md font-semibold bg-amber-400 text-slate-950 transition"
+            : "tool-btn px-2 py-1 rounded-md text-slate-300 hover:bg-slate-800 transition";
+        }
       });
       updateToolHint();
       updateFloatingHudPosition();
     }
 
+    function setImportedScoreBadge(label, tooltip = "") {
+      const badge = document.getElementById("importedScoreBadge");
+      if (!badge) return;
+      if (!label) {
+        badge.classList.add("hidden");
+        badge.textContent = "";
+        badge.title = "";
+      } else {
+        badge.textContent = label;
+        badge.title = tooltip || label;
+        badge.classList.remove("hidden");
+      }
+    }
+
     function loadPreset(key) {
       stopPlayback(true);
+      setImportedScoreBadge("");
       let data;
       if (key === "spectralDawn") data = buildSpectralDawnPreset();
       else if (key === "mountainKing") data = buildMountainKingPreset();
@@ -3581,70 +3659,1001 @@
       showToast("Saved spectral_tones_score.json");
     }
 
-    function importScoreJson(file) {
-      const reader = new FileReader();
-      reader.onload = () => {
-        try {
-          const data = JSON.parse(reader.result);
-          stopPlayback(true);
+    function applyImportedJsonData(data) {
+      stopPlayback(true);
 
-          const rawList = data.vectors || data.events || data.primitives || [];
-          state.scoreDuration = Number(data.scoreDuration ?? data.duration ?? data.totalTime ?? 20);
-          state.pitchGrid = data.pitchGrid || data.grid || data.snapGrid || "12-EDO";
-          if (!["12-EDO", "24-EDO", "43-Partch", "free"].includes(state.pitchGrid)) {
-            state.pitchGrid = "12-EDO";
+      const rawList = data.vectors || data.events || data.primitives || [];
+      state.scoreDuration = Number(data.scoreDuration ?? data.duration ?? data.totalTime ?? 20);
+      state.pitchGrid = data.pitchGrid || data.grid || data.snapGrid || "12-EDO";
+      if (!["12-EDO", "24-EDO", "43-Partch", "free"].includes(state.pitchGrid)) {
+        state.pitchGrid = "12-EDO";
+      }
+      document.getElementById("selectPitchGrid").value = state.pitchGrid;
+
+      if (Array.isArray(data.voices) && data.voices.length) {
+        state.voices = [0, 1, 2, 3].map(i => {
+          const src = data.voices[i] || {};
+          return {
+            defaultInst: normalizeInstId(src.defaultInst ?? src.inst ?? 254),
+            lambda: Number(src.lambda ?? src.speed ?? (data.voiceSpeeds ? data.voiceSpeeds[i] : 1.0) ?? 1.0),
+            muted: Boolean(src.muted ?? src.mute ?? false),
+            solo: Boolean(src.solo ?? false)
+          };
+        });
+      }
+
+      state.tempoPoints = Array.isArray(data.tempoPoints) && data.tempoPoints.length >= 2
+        ? data.tempoPoints.map(p => ({ t: Number(p.t), mult: Number(p.mult) }))
+        : [{ t: 0, mult: 1.0 }, { t: state.scoreDuration, mult: 1.0 }];
+
+      state.vectors = rawList.map((ev, idx) => {
+        const t0 = Number(ev.t0 ?? ev.start ?? 0);
+        const t1 = Number(ev.t1 ?? ev.end ?? (t0 + Number(ev.duration ?? 0.35)));
+        const p0 = Number(ev.p0 ?? ev.p ?? 4.0);
+        const p1 = Number(ev.p1 ?? p0);
+        return {
+          ...ev,
+          id: idx + 1,
+          type: ev.type || "step",
+          voice: Math.max(0, Math.min(3, Number(ev.voice ?? 0))),
+          inst: normalizeInstId(ev.inst ?? ev.instrument ?? ev.I ?? 254),
+          t0,
+          t1,
+          p0,
+          p1,
+          a0: Number(ev.a0 ?? ev.A ?? 75),
+          a1: Number(ev.a1 ?? ev.a0 ?? ev.A ?? 75),
+          modDelay: ev.modDelay ?? 0.18
+        };
+      });
+      state.nextId = state.vectors.length + 1;
+      state.selectedId = state.vectors[0] ? state.vectors[0].id : null;
+
+      if (state.vectors.some(v => v.inst === 100)) liveAudio.init();
+      setImportedScoreBadge(data.title ? `📄 ${data.title}` : "");
+      renderVoiceCards();
+      fitScoreToView();
+      syncInspectorFromSelection();
+      showToast(`Imported ${state.vectors.length} vectors!`);
+    }
+
+    // =============================================================================
+    // 12B. MUSICXML (.musicxml, .xml, .mxl) PARSER & INSTRUMENT APPROXIMATION ENGINE
+    // =============================================================================
+    function decodeXmlBytes(uint8) {
+      if (uint8.length >= 2) {
+        if (uint8[0] === 0xFF && uint8[1] === 0xFE) {
+          return new TextDecoder("utf-16le").decode(uint8);
+        }
+        if (uint8[0] === 0xFE && uint8[1] === 0xFF) {
+          return new TextDecoder("utf-16be").decode(uint8);
+        }
+      }
+      return new TextDecoder("utf-8").decode(uint8);
+    }
+
+    /**
+     * Extracts the primary MusicXML score text from a compressed .mxl (ZIP) archive
+     * entirely in the browser using DataView + native DecompressionStream("deflate-raw").
+     */
+    async function extractXmlFromMxlBuffer(arrayBuffer) {
+      const view = new DataView(arrayBuffer);
+      const bytes = new Uint8Array(arrayBuffer);
+      const len = bytes.length;
+
+      // Locate ZIP End of Central Directory (0x06054b50)
+      let eocdOffset = -1;
+      const minSearch = Math.max(0, len - 65557);
+      for (let i = len - 22; i >= minSearch; i--) {
+        if (view.getUint32(i, true) === 0x06054b50) {
+          eocdOffset = i;
+          break;
+        }
+      }
+      if (eocdOffset < 0) {
+        throw new Error("Invalid .mxl archive (missing ZIP directory)");
+      }
+
+      const totalEntries = view.getUint16(eocdOffset + 10, true);
+      const cdOffset = view.getUint32(eocdOffset + 16, true);
+
+      const entries = [];
+      let ptr = cdOffset;
+      for (let i = 0; i < totalEntries && ptr + 46 <= len; i++) {
+        if (view.getUint32(ptr, true) !== 0x02014b50) break;
+        const method = view.getUint16(ptr + 10, true);
+        const compSize = view.getUint32(ptr + 20, true);
+        const nameLen = view.getUint16(ptr + 28, true);
+        const extraLen = view.getUint16(ptr + 30, true);
+        const commentLen = view.getUint16(ptr + 32, true);
+        const localOffset = view.getUint32(ptr + 42, true);
+        const name = new TextDecoder("utf-8").decode(bytes.subarray(ptr + 46, ptr + 46 + nameLen));
+        entries.push({ name, method, compSize, localOffset });
+        ptr += 46 + nameLen + extraLen + commentLen;
+      }
+
+      async function decompressEntry(entry) {
+        if (entry.localOffset + 30 > len || view.getUint32(entry.localOffset, true) !== 0x04034b50) {
+          throw new Error(`Corrupt .mxl entry: ${entry.name}`);
+        }
+        const lNameLen = view.getUint16(entry.localOffset + 26, true);
+        const lExtraLen = view.getUint16(entry.localOffset + 28, true);
+        const dataStart = entry.localOffset + 30 + lNameLen + lExtraLen;
+        const slice = bytes.subarray(dataStart, dataStart + entry.compSize);
+
+        if (entry.method === 0) return slice;
+        if (entry.method === 8) {
+          if (typeof DecompressionStream === "undefined") {
+            throw new Error("Browser lacks DecompressionStream — please unzip .mxl to .musicxml");
           }
-          document.getElementById("selectPitchGrid").value = state.pitchGrid;
+          const stream = new Blob([slice]).stream().pipeThrough(new DecompressionStream("deflate-raw"));
+          const ab = await new Response(stream).arrayBuffer();
+          return new Uint8Array(ab);
+        }
+        throw new Error(`Unsupported .mxl compression method (${entry.method})`);
+      }
 
-          if (Array.isArray(data.voices) && data.voices.length) {
-            state.voices = [0, 1, 2, 3].map(i => {
-              const src = data.voices[i] || {};
-              return {
-                defaultInst: normalizeInstId(src.defaultInst ?? src.inst ?? 254),
-                lambda: Number(src.lambda ?? src.speed ?? (data.voiceSpeeds ? data.voiceSpeeds[i] : 1.0) ?? 1.0),
-                muted: Boolean(src.muted ?? src.mute ?? false),
-                solo: Boolean(src.solo ?? false)
-              };
+      // 1. Check META-INF/container.xml for official <rootfile full-path="...">
+      let targetPath = null;
+      const containerEntry = entries.find(e => e.name.toLowerCase() === "meta-inf/container.xml");
+      if (containerEntry) {
+        try {
+          const cText = decodeXmlBytes(await decompressEntry(containerEntry));
+          const cDoc = new DOMParser().parseFromString(cText, "application/xml");
+          const rootFiles = Array.from(cDoc.getElementsByTagName("*")).filter(n => n.localName === "rootfile");
+          for (const rf of rootFiles) {
+            const fp = rf.getAttribute("full-path") || "";
+            const mt = (rf.getAttribute("media-type") || "").toLowerCase();
+            if (fp && (fp.toLowerCase().endsWith(".xml") || fp.toLowerCase().endsWith(".musicxml") || mt.includes("musicxml"))) {
+              targetPath = fp.replace(/^\/+/, "");
+              break;
+            }
+          }
+        } catch (_) {}
+      }
+
+      let scoreEntry = targetPath
+        ? entries.find(e => e.name.replace(/^\/+/, "") === targetPath)
+        : null;
+
+      // 2. Fallback: pick first non-META-INF .musicxml / .xml score file
+      if (!scoreEntry) {
+        scoreEntry = entries.find(e => {
+          const low = e.name.toLowerCase();
+          return !low.startsWith("meta-inf/") &&
+                 !low.startsWith("__macosx/") &&
+                 !low.endsWith("container.xml") &&
+                 (low.endsWith(".musicxml") || low.endsWith(".xml"));
+        });
+      }
+      if (!scoreEntry) {
+        throw new Error("No MusicXML score found inside .mxl archive");
+      }
+
+      return decodeXmlBytes(await decompressEntry(scoreEntry));
+    }
+
+    /**
+     * Approximates any MusicXML part / score-instrument / General MIDI program
+     * onto the closest instrument in Spectral Tones so imports never fail.
+     */
+    function approximateMusicXmlInstrument(meta = {}) {
+      const midiCh = Number(meta.midiChannel || 0);
+      const midiProg = Number(meta.midiProgram || 0);
+      const sound = String(meta.instSound || "").toLowerCase();
+      const label = `${meta.instName || ""} ${meta.partName || ""} ${meta.abbrev || ""}`.toLowerCase();
+
+      // 1. MIDI Channel 10 or Percussion keywords / sounds
+      if (
+        midiCh === 10 ||
+        sound.startsWith("drum.") ||
+        sound.startsWith("metal.") ||
+        sound.startsWith("wood.") ||
+        /\b(timpani|pauken|kettle|drum|percussion|schlagzeug|batterie|snare|gran cassa|cymbal|becken|triangle|tambourine|gong|tam-tam|woodblock|castanet|cowbell|hi-hat|bongo|conga|taiko)\b/.test(label)
+      ) {
+        return 900; // Orchestral Percussion
+      }
+
+      // 2. Pitched Mallets, Bells & Celesta
+      if (
+        sound.includes("celesta") ||
+        sound.includes("glockenspiel") ||
+        sound.includes("vibraphone") ||
+        sound.includes("xylophone") ||
+        sound.includes("marimba") ||
+        sound.includes("bells") ||
+        /\b(celesta|celeste|glockenspiel|vibraphone|vibes|xylophone|marimba|tubular bell|chimes|carillon|music box|kalimba|crotale|handbell)\b/.test(label)
+      ) {
+        return 400; // Celesta / Glass Bell
+      }
+
+      // 3. Keyboards, Plucked Harp & Guitars -> Yamaha C5 Grand Piano
+      if (
+        sound.startsWith("keyboard.piano") ||
+        sound.startsWith("keyboard.harpsichord") ||
+        sound.startsWith("keyboard.clavichord") ||
+        sound.startsWith("pluck.") ||
+        /\b(piano|pianoforte|klavier|grand|upright|fortepiano|harpsichord|cembalo|clavecin|clavichord|clavinet|harp|arpa|harfe|guitar|gitarre|chitarra|lute|mandolin|banjo|ukulele|zither|koto)\b/.test(label)
+      ) {
+        return 100; // Yamaha C5 Grand Piano
+      }
+
+      // 4. Single Reeds & Saxophones -> Clarinet
+      if (
+        sound.includes("clarinet") ||
+        sound.includes("saxophone") ||
+        /\b(clarinet|klarinette|clarinetto|basset|chalumeau|saxophone|alto sax|tenor sax|soprano sax|baritone sax|sax)\b/.test(label)
+      ) {
+        return 254; // Clarinet
+      }
+
+      // 5. Flutes, Recorders & Whistles -> Flute
+      if (
+        sound.startsWith("wind.flutes") ||
+        /\b(flute|flöte|flauto|piccolo|ottavino|recorder|blockflöte|fife|ocarina|pan flute|whistle|shakuhachi|traverso)\b/.test(label)
+      ) {
+        return 101; // Flute
+      }
+
+      // 6. Double Reeds & Free Reeds -> Oboe
+      if (
+        sound.startsWith("wind.reed") ||
+        /\b(oboe|hautbois|english horn|cor anglais|englischhorn|bassoon|fagott|fagotto|contrabassoon|shawm|duduk|bagpipe|harmonica|accordion|bandoneon|melodica)\b/.test(label)
+      ) {
+        return 110; // Oboe
+      }
+
+      // 7. Brass Family -> French Horn
+      if (
+        sound.startsWith("brass.") ||
+        /\b(horn|corno|waldhorn|trumpet|trompete|tromba|cornet|flugelhorn|trombone|posaune|euphonium|tuba|sousaphone|bugle|brass)\b/.test(label)
+      ) {
+        return 300; // French Horn
+      }
+
+      // 8. Pizzicato & Plucked Basses -> Pizzicato Strings
+      if (
+        /\b(pizzicato|pizz|plucked bass|acoustic bass|upright bass|electric bass|fretless bass|slap bass)\b/.test(label)
+      ) {
+        return 210; // Pizzicato Strings
+      }
+
+      // 9. Bowed Strings, Pipe Organs & Choral/Vocal Parts -> Warm Strings
+      if (
+        sound.startsWith("strings.") ||
+        sound.startsWith("voice.") ||
+        sound.startsWith("keyboard.organ") ||
+        /\b(violin|violine|violino|fiddle|viola|bratsche|violoncello|cello|contrabass|kontrabass|double bass|violone|gamba|strings|streicher|archi|organ|orgel|orgue|choir|chorus|chor|vocal|voice|gesang|canto|soprano|mezzo|alto|contralto|tenor|baritone|bass)\b/.test(label)
+      ) {
+        return 200; // Warm Strings
+      }
+
+      // 10. General MIDI Program Number (1–128) Approximation Fallback
+      if (midiProg >= 1 && midiProg <= 128) {
+        if (midiProg <= 8) return 100;                         // Piano / Harpsichord
+        if (midiProg >= 9 && midiProg <= 16) return 400;       // Chromatic Percussion
+        if (midiProg >= 17 && midiProg <= 20) return 200;      // Organs
+        if (midiProg >= 21 && midiProg <= 24) return 110;      // Accordion / Harmonica
+        if (midiProg >= 25 && midiProg <= 32) return 100;      // Guitars
+        if (midiProg >= 33 && midiProg <= 40) return 210;      // Basses
+        if (midiProg === 46) return 210;                       // Pizzicato Strings
+        if (midiProg === 47) return 100;                       // Orchestral Harp
+        if (midiProg === 48) return 900;                       // Timpani
+        if (midiProg >= 41 && midiProg <= 55) return 200;      // Strings & Choir
+        if (midiProg === 56) return 900;                       // Orchestra Hit
+        if (midiProg >= 57 && midiProg <= 64) return 300;      // Brass
+        if (midiProg >= 65 && midiProg <= 68) return 254;      // Saxophones
+        if (midiProg >= 69 && midiProg <= 71) return 110;      // Oboe / English Horn / Bassoon
+        if (midiProg === 72) return 254;                       // Clarinet
+        if (midiProg >= 73 && midiProg <= 80) return 101;      // Flute family
+        if (midiProg >= 113) return 900;                       // Percussive
+      }
+
+      // Universal safe default: Yamaha C5 Grand Piano
+      return 100;
+    }
+
+    function mapUnpitchedToPercPitch(stepLetter, octaveNum, instLabel = "") {
+      const lbl = instLabel.toLowerCase();
+      if (/(cymbal|crash|ride|hi-hat|hat|triangle|tambourine|bell|cowbell|gong|tam|shaker)/.test(lbl)) {
+        return 5.25; // Shimmering Cymbal / Triangle zone
+      }
+      if (/(timpani|pauken|kettle|floor tom|low tom)/.test(lbl)) {
+        return 2.95; // Tuned Timpani zone
+      }
+      if (/(snare|bass drum|kick|side drum|tom|rim|clap|wood|conga|bongo)/.test(lbl)) {
+        return 4.10; // Concert Bass / Snare zone
+      }
+      const stepMap = { C: 0, D: 2, E: 4, F: 5, G: 7, A: 9, B: 11 };
+      const dispP = (Number.isFinite(octaveNum) ? octaveNum : 4) + (stepMap[stepLetter] ?? 5) / 12;
+      if (dispP >= 5.15) return 5.25;
+      if (dispP < 3.45) return 3.00;
+      return 4.10;
+    }
+
+    function xmlChild(parent, localName) {
+      if (!parent || !parent.children) return null;
+      for (let i = 0; i < parent.children.length; i++) {
+        if (parent.children[i].localName === localName) return parent.children[i];
+      }
+      return null;
+    }
+
+    function xmlChildren(parent, localName) {
+      const out = [];
+      if (!parent || !parent.children) return out;
+      for (let i = 0; i < parent.children.length; i++) {
+        if (parent.children[i].localName === localName) out.push(parent.children[i]);
+      }
+      return out;
+    }
+
+    function xmlChildText(parent, localName) {
+      const c = xmlChild(parent, localName);
+      return c && c.textContent ? c.textContent.trim() : "";
+    }
+
+    function parseMusicXmlToScore(xmlText, fallbackFilename = "MusicXML Score") {
+      const cleanXml = xmlText.replace(/^[\uFEFF\s]+/, "");
+      const doc = new DOMParser().parseFromString(cleanXml, "application/xml");
+      const parseErr = doc.getElementsByTagName("parsererror")[0];
+      if (parseErr) {
+        throw new Error("Malformed XML syntax in score file");
+      }
+
+      const root = doc.documentElement;
+      if (!root) throw new Error("Empty XML document");
+      const rootName = root.localName;
+      if (rootName !== "score-partwise" && rootName !== "score-timewise") {
+        throw new Error(`Unsupported XML root <${rootName}> (expected MusicXML)`);
+      }
+
+      // Extract Score Title
+      const workEl = xmlChild(root, "work");
+      let scoreTitle = (workEl && xmlChildText(workEl, "work-title")) || xmlChildText(root, "movement-title");
+      if (!scoreTitle) {
+        for (const cred of xmlChildren(root, "credit")) {
+          const cw = xmlChildText(cred, "credit-words");
+          if (cw && cw.length < 80) { scoreTitle = cw.split(/\r?\n/)[0].trim(); break; }
+        }
+      }
+      if (!scoreTitle) {
+        scoreTitle = fallbackFilename.replace(/\.(musicxml|mxl|xml)$/i, "");
+      }
+
+      // 1. Parse <part-list> and approximate instruments for every <score-part>
+      const partMetaMap = new Map();
+      const partListEl = xmlChild(root, "part-list");
+      if (partListEl) {
+        for (const sp of xmlChildren(partListEl, "score-part")) {
+          const pid = sp.getAttribute("id") || `P${partMetaMap.size + 1}`;
+          const partName = xmlChildText(sp, "part-name");
+          const abbrev = xmlChildText(sp, "part-abbreviation");
+
+          const subInstMap = new Map();
+          for (const si of xmlChildren(sp, "score-instrument")) {
+            const iid = si.getAttribute("id") || "";
+            subInstMap.set(iid, {
+              instName: xmlChildText(si, "instrument-name"),
+              instSound: xmlChildText(si, "instrument-sound"),
+              midiChannel: 0,
+              midiProgram: 0
+            });
+          }
+          for (const mi of xmlChildren(sp, "midi-instrument")) {
+            const iid = mi.getAttribute("id") || "";
+            const target = subInstMap.get(iid) || { instName: "", instSound: "", midiChannel: 0, midiProgram: 0 };
+            target.midiChannel = Number(xmlChildText(mi, "midi-channel") || 0);
+            target.midiProgram = Number(xmlChildText(mi, "midi-program") || 0);
+            subInstMap.set(iid, target);
+          }
+
+          const firstSub = subInstMap.values().next().value || {};
+          const approxInst = approximateMusicXmlInstrument({
+            partName,
+            abbrev,
+            instName: firstSub.instName,
+            instSound: firstSub.instSound,
+            midiChannel: firstSub.midiChannel,
+            midiProgram: firstSub.midiProgram
+          });
+
+          const subResolved = new Map();
+          for (const [iid, sMeta] of subInstMap.entries()) {
+            subResolved.set(iid, {
+              instId: approximateMusicXmlInstrument({ partName, abbrev, ...sMeta }),
+              label: sMeta.instName || partName
             });
           }
 
-          state.tempoPoints = Array.isArray(data.tempoPoints) && data.tempoPoints.length >= 2
-            ? data.tempoPoints.map(p => ({ t: Number(p.t), mult: Number(p.mult) }))
-            : [{ t: 0, mult: 1.0 }, { t: state.scoreDuration, mult: 1.0 }];
-
-          state.vectors = rawList.map((ev, idx) => {
-            const t0 = Number(ev.t0 ?? ev.start ?? 0);
-            const t1 = Number(ev.t1 ?? ev.end ?? (t0 + Number(ev.duration ?? 0.35)));
-            const p0 = Number(ev.p0 ?? ev.p ?? 4.0);
-            const p1 = Number(ev.p1 ?? p0);
-            return {
-              ...ev,
-              id: idx + 1,
-              type: ev.type || "step",
-              voice: Math.max(0, Math.min(3, Number(ev.voice ?? 0))),
-              inst: normalizeInstId(ev.inst ?? ev.instrument ?? ev.I ?? 254),
-              t0,
-              t1,
-              p0,
-              p1,
-              a0: Number(ev.a0 ?? ev.A ?? 75),
-              a1: Number(ev.a1 ?? ev.a0 ?? ev.A ?? 75),
-              modDelay: ev.modDelay ?? 0.18
-            };
+          partMetaMap.set(pid, {
+            id: pid,
+            partName: partName || pid,
+            approxInst,
+            subResolved
           });
-          state.nextId = state.vectors.length + 1;
-          state.selectedId = state.vectors[0] ? state.vectors[0].id : null;
-
-          renderVoiceCards();
-          fitScoreToView();
-          syncInspectorFromSelection();
-          showToast(`Imported ${state.vectors.length} vectors!`);
-        } catch (err) {
-          console.error(err);
-          showToast("Invalid .JSON score file");
         }
+      }
+
+      // 2. Normalize <score-partwise> and <score-timewise> into ordered parts -> measures[]
+      const partMeasuresList = [];
+      if (rootName === "score-partwise") {
+        for (const partEl of xmlChildren(root, "part")) {
+          const pid = partEl.getAttribute("id") || `P${partMeasuresList.length + 1}`;
+          partMeasuresList.push({ pid, measures: xmlChildren(partEl, "measure") });
+        }
+      } else {
+        const byPart = new Map();
+        const twMeasures = xmlChildren(root, "measure");
+        twMeasures.forEach((mEl, mIdx) => {
+          for (const pEl of xmlChildren(mEl, "part")) {
+            const pid = pEl.getAttribute("id") || "P1";
+            if (!byPart.has(pid)) byPart.set(pid, []);
+            byPart.get(pid)[mIdx] = pEl;
+          }
+        });
+        for (const [pid, measures] of byPart.entries()) {
+          partMeasuresList.push({ pid, measures });
+        }
+      }
+
+      if (!partMeasuresList.length) {
+        throw new Error("MusicXML contains no <part> elements");
+      }
+
+      // Ensure every referenced part has metadata even if <part-list> was incomplete
+      for (const pm of partMeasuresList) {
+        if (!partMetaMap.has(pm.pid)) {
+          partMetaMap.set(pm.pid, {
+            id: pm.pid,
+            partName: pm.pid,
+            approxInst: 100,
+            subResolved: new Map()
+          });
+        }
+      }
+
+      // 3. Pass 1: Synchronize Measure Lengths (in Quarter Notes) & Collect Global Tempo Markings
+      const maxMeasureCount = Math.max(...partMeasuresList.map(p => p.measures.length));
+      const measureSpanQuarters = new Float64Array(maxMeasureCount);
+      const measureTimeSigQuarters = new Float64Array(maxMeasureCount);
+      const rawTempoEvents = []; // { mIdx, offsetQ, bpm }
+
+      const UNIT_TO_QUARTERS = {
+        long: 16, breve: 8, whole: 4, half: 2, quarter: 1,
+        eighth: 0.5, "16th": 0.25, "32nd": 0.125, "64th": 0.0625
       };
-      reader.readAsText(file);
+
+      for (const pm of partMeasuresList) {
+        let divisions = 1;
+        let beatsPerMeasureQ = 4.0;
+
+        for (let mIdx = 0; mIdx < pm.measures.length; mIdx++) {
+          const mEl = pm.measures[mIdx];
+          if (!mEl) continue;
+
+          let cursorTicks = 0;
+          let maxTicksInMeasure = 0;
+          let lastNonChordStartTicks = 0;
+
+          for (let c = 0; c < mEl.children.length; c++) {
+            const child = mEl.children[c];
+            const tag = child.localName;
+
+            if (tag === "attributes") {
+              const divTxt = xmlChildText(child, "divisions");
+              if (divTxt && Number(divTxt) > 0) divisions = Number(divTxt);
+              const timeEl = xmlChild(child, "time");
+              if (timeEl) {
+                const beats = Number(xmlChildText(timeEl, "beats") || 4);
+                const beatType = Number(xmlChildText(timeEl, "beat-type") || 4);
+                if (beats > 0 && beatType > 0) {
+                  beatsPerMeasureQ = (beats * 4) / beatType;
+                }
+              }
+            } else if (tag === "backup") {
+              const d = Number(xmlChildText(child, "duration") || 0);
+              cursorTicks = Math.max(0, cursorTicks - d);
+            } else if (tag === "forward") {
+              const d = Number(xmlChildText(child, "duration") || 0);
+              cursorTicks += d;
+              if (cursorTicks > maxTicksInMeasure) maxTicksInMeasure = cursorTicks;
+            } else if (tag === "note") {
+              if (xmlChild(child, "grace")) continue;
+              const d = Number(xmlChildText(child, "duration") || 0);
+              const isChord = Boolean(xmlChild(child, "chord"));
+              const startTicks = isChord ? lastNonChordStartTicks : cursorTicks;
+              if (!isChord) {
+                lastNonChordStartTicks = cursorTicks;
+                cursorTicks += d;
+              }
+              const endTicks = startTicks + d;
+              if (endTicks > maxTicksInMeasure) maxTicksInMeasure = endTicks;
+            } else if (tag === "direction" || tag === "sound") {
+              const offsetQ = cursorTicks / divisions;
+              const soundEl = tag === "sound" ? child : xmlChild(child, "sound");
+              let bpm = soundEl ? Number(soundEl.getAttribute("tempo") || 0) : 0;
+
+              if (!(bpm > 0) && tag === "direction") {
+                for (const dt of xmlChildren(child, "direction-type")) {
+                  const met = xmlChild(dt, "metronome");
+                  if (met) {
+                    const unit = xmlChildText(met, "beat-unit") || "quarter";
+                    const dots = xmlChildren(met, "beat-unit-dot").length;
+                    const pmTxt = xmlChildText(met, "per-minute").replace(/[^0-9.]/g, "");
+                    const perMin = Number(pmTxt);
+                    if (perMin > 0) {
+                      const dotMult = dots === 1 ? 1.5 : dots >= 2 ? 1.75 : 1.0;
+                      bpm = perMin * (UNIT_TO_QUARTERS[unit] || 1.0) * dotMult;
+                      break;
+                    }
+                  }
+                }
+              }
+              if (bpm >= 15 && bpm <= 420) {
+                rawTempoEvents.push({ mIdx, offsetQ, bpm });
+              }
+            }
+          }
+
+          const spanQ = maxTicksInMeasure / divisions;
+          if (spanQ > measureSpanQuarters[mIdx]) measureSpanQuarters[mIdx] = spanQ;
+          if (beatsPerMeasureQ > measureTimeSigQuarters[mIdx]) measureTimeSigQuarters[mIdx] = beatsPerMeasureQ;
+        }
+      }
+
+      const measureStartQuarters = new Float64Array(maxMeasureCount + 1);
+      let runningQ = 0;
+      for (let m = 0; m < maxMeasureCount; m++) {
+        measureStartQuarters[m] = runningQ;
+        const nominal = measureTimeSigQuarters[m] || 4.0;
+        const actual = measureSpanQuarters[m];
+        // Respect pickup/anacrusis measures when shorter than nominal time signature
+        const durQ = actual > 0.001 ? actual : nominal;
+        runningQ += durQ;
+      }
+      measureStartQuarters[maxMeasureCount] = runningQ;
+
+      // Build Quarter-Note -> Real Seconds converter from sorted tempo markings
+      const tempoChanges = rawTempoEvents
+        .map(ev => ({ q: measureStartQuarters[ev.mIdx] + ev.offsetQ, bpm: ev.bpm }))
+        .sort((a, b) => a.q - b.q);
+
+      const cleanTempos = [];
+      for (const tc of tempoChanges) {
+        if (cleanTempos.length && Math.abs(cleanTempos[cleanTempos.length - 1].q - tc.q) < 0.01) {
+          cleanTempos[cleanTempos.length - 1].bpm = tc.bpm;
+        } else {
+          cleanTempos.push(tc);
+        }
+      }
+      if (!cleanTempos.length || cleanTempos[0].q > 0.01) {
+        cleanTempos.unshift({ q: 0, bpm: cleanTempos.length ? cleanTempos[0].bpm : 112 });
+      }
+
+      const tempoSegs = [];
+      let accSec = 0;
+      for (let i = 0; i < cleanTempos.length; i++) {
+        const cur = cleanTempos[i];
+        if (i > 0) {
+          const prev = cleanTempos[i - 1];
+          accSec += (cur.q - prev.q) * (60 / prev.bpm);
+        }
+        tempoSegs.push({ q: cur.q, sec: accSec, secPerQ: 60 / cur.bpm });
+      }
+
+      function quarterToSec(q) {
+        if (q <= 0) return 0;
+        let seg = tempoSegs[0];
+        for (let i = 1; i < tempoSegs.length; i++) {
+          if (tempoSegs[i].q <= q) seg = tempoSegs[i];
+          else break;
+        }
+        return seg.sec + (q - seg.q) * seg.secPerQ;
+      }
+
+      // 4. Pass 2: Extract All Notes, Ties, Articulations, Dynamics, Transpositions & Microtones
+      const DYN_TABLE = {
+        ppp: 24, pp: 36, p: 48, mp: 60, mf: 73, f: 85, ff: 94, fff: 100,
+        sf: 95, sfz: 98, sffz: 100, fp: 84, rfz: 92
+      };
+      const STEP_SEMITONES = { C: 0, D: 2, E: 4, F: 5, G: 7, A: 9, B: 11 };
+
+      const rawNotes = [];
+      let hasQuarterToneMicrotones = false;
+      let hasNonQuarterMicrotones = false;
+
+      partMeasuresList.forEach((pm, partIdx) => {
+        const pMeta = partMetaMap.get(pm.pid);
+        const baseInst = pMeta.approxInst;
+        let currentInst = baseInst;
+        let divisions = 1;
+        let transposeSemis = 0;
+        let dynamicAmp = 76;
+
+        // Track open tied notes by key `${staff}_${voice}_${roundedPitchKey}`
+        const openTies = new Map();
+        // Track open glissando/slide starts by `${staff}_${voice}`
+        const openSlides = new Map();
+
+        for (let mIdx = 0; mIdx < pm.measures.length; mIdx++) {
+          const mEl = pm.measures[mIdx];
+          if (!mEl) continue;
+          const mStartQ = measureStartQuarters[mIdx];
+          let cursorTicks = 0;
+          let lastNonChordStartTicks = 0;
+
+          for (let c = 0; c < mEl.children.length; c++) {
+            const child = mEl.children[c];
+            const tag = child.localName;
+
+            if (tag === "attributes") {
+              const divTxt = xmlChildText(child, "divisions");
+              if (divTxt && Number(divTxt) > 0) divisions = Number(divTxt);
+
+              const trEl = xmlChild(child, "transpose");
+              if (trEl) {
+                const chrom = Number(xmlChildText(trEl, "chromatic") || 0);
+                const octChg = Number(xmlChildText(trEl, "octave-change") || 0);
+                transposeSemis = chrom + octChg * 12;
+              }
+            } else if (tag === "backup") {
+              const d = Number(xmlChildText(child, "duration") || 0);
+              cursorTicks = Math.max(0, cursorTicks - d);
+            } else if (tag === "forward") {
+              const d = Number(xmlChildText(child, "duration") || 0);
+              cursorTicks += d;
+            } else if (tag === "direction" || tag === "sound") {
+              const soundEl = tag === "sound" ? child : xmlChild(child, "sound");
+              if (soundEl && soundEl.getAttribute("dynamics")) {
+                const dynVal = Number(soundEl.getAttribute("dynamics"));
+                if (dynVal > 0) dynamicAmp = Math.max(18, Math.min(100, Math.round(dynVal * 0.78)));
+              }
+              if (tag === "direction") {
+                for (const dt of xmlChildren(child, "direction-type")) {
+                  const dynEl = xmlChild(dt, "dynamics");
+                  if (dynEl && dynEl.children.length) {
+                    const mark = dynEl.children[0].localName;
+                    if (DYN_TABLE[mark]) dynamicAmp = DYN_TABLE[mark];
+                  }
+                  const words = xmlChildText(dt, "words").toLowerCase();
+                  if (words) {
+                    if (/\bpizz\b/.test(words) && baseInst === 200) currentInst = 210;
+                    else if (/\barco\b/.test(words) && baseInst === 200) currentInst = 200;
+                  }
+                }
+              }
+            } else if (tag === "note") {
+              const isGrace = Boolean(xmlChild(child, "grace"));
+              const isChord = Boolean(xmlChild(child, "chord"));
+              const durTicks = Number(xmlChildText(child, "duration") || 0);
+
+              const startTicks = isChord ? lastNonChordStartTicks : cursorTicks;
+              if (!isGrace && !isChord) {
+                lastNonChordStartTicks = cursorTicks;
+                cursorTicks += durTicks;
+              }
+
+              if (xmlChild(child, "rest")) continue;
+
+              const staffNum = Number(xmlChildText(child, "staff") || 1);
+              const voiceStr = xmlChildText(child, "voice") || "1";
+
+              // Resolve note-specific <instrument id="..."/> if present
+              const noteInstEl = xmlChild(child, "instrument");
+              const noteInstRef = noteInstEl ? (noteInstEl.getAttribute("id") || "") : "";
+              let resolvedInst = currentInst;
+              let subLabel = pMeta.partName;
+              if (noteInstRef && pMeta.subResolved.has(noteInstRef)) {
+                const sub = pMeta.subResolved.get(noteInstRef);
+                resolvedInst = sub.instId;
+                subLabel = sub.label;
+              }
+
+              let pitchCoord = 4.0;
+              const pitchEl = xmlChild(child, "pitch");
+              const unpitchedEl = xmlChild(child, "unpitched");
+
+              if (pitchEl) {
+                const stepL = xmlChildText(pitchEl, "step") || "C";
+                const alter = Number(xmlChildText(pitchEl, "alter") || 0);
+                const oct = Number(xmlChildText(pitchEl, "octave") || 4);
+
+                const fracAlter = Math.abs(alter - Math.round(alter));
+                if (fracAlter > 0.02) {
+                  if (Math.abs(fracAlter - 0.5) < 0.04) hasQuarterToneMicrotones = true;
+                  else hasNonQuarterMicrotones = true;
+                }
+
+                const totalSemis = (STEP_SEMITONES[stepL] ?? 0) + alter + transposeSemis;
+                pitchCoord = Math.max(1.0, Math.min(7.5, oct + totalSemis / 12));
+              } else if (unpitchedEl) {
+                resolvedInst = 900;
+                const dStep = xmlChildText(unpitchedEl, "display-step") || "F";
+                const dOct = Number(xmlChildText(unpitchedEl, "display-octave") || 4);
+                pitchCoord = mapUnpitchedToPercPitch(dStep, dOct, subLabel);
+              } else {
+                continue;
+              }
+
+              const startQ = mStartQ + startTicks / divisions;
+              const durQ = isGrace ? 0.12 : Math.max(0.04, durTicks / divisions);
+              const t0 = isGrace ? Math.max(0, quarterToSec(startQ) - 0.055) : quarterToSec(startQ);
+              const rawT1 = isGrace ? (t0 + 0.065) : quarterToSec(startQ + durQ);
+
+              // Inspect ties, slurs, staccato, accents & slides
+              let tieStart = false;
+              let tieStop = false;
+              for (const tEl of xmlChildren(child, "tie")) {
+                const tp = tEl.getAttribute("type");
+                if (tp === "start") tieStart = true;
+                if (tp === "stop") tieStop = true;
+              }
+
+              let isStaccato = false;
+              let isAccent = false;
+              let isTenutoOrSlur = false;
+              let slideStart = false;
+              let slideStop = false;
+
+              const notationsEl = xmlChild(child, "notations");
+              if (notationsEl) {
+                for (const sl of xmlChildren(notationsEl, "slur")) {
+                  if (sl.getAttribute("type") === "start") isTenutoOrSlur = true;
+                }
+                if (xmlChildren(notationsEl, "slide").some(s => s.getAttribute("type") === "start") ||
+                    xmlChildren(notationsEl, "glissando").some(s => s.getAttribute("type") === "start")) {
+                  slideStart = true;
+                }
+                if (xmlChildren(notationsEl, "slide").some(s => s.getAttribute("type") === "stop") ||
+                    xmlChildren(notationsEl, "glissando").some(s => s.getAttribute("type") === "stop")) {
+                  slideStop = true;
+                }
+                const artEl = xmlChild(notationsEl, "articulations");
+                if (artEl) {
+                  if (xmlChild(artEl, "staccato") || xmlChild(artEl, "staccatissimo") || xmlChild(artEl, "spiccato")) {
+                    isStaccato = true;
+                  }
+                  if (xmlChild(artEl, "accent") || xmlChild(artEl, "strong-accent")) {
+                    isAccent = true;
+                  }
+                  if (xmlChild(artEl, "tenuto")) {
+                    isTenutoOrSlur = true;
+                  }
+                }
+              }
+
+              const tieKey = `${staffNum}_${voiceStr}_${Math.round(pitchCoord * 1200)}`;
+              if (tieStop && openTies.has(tieKey)) {
+                const prevNote = openTies.get(tieKey);
+                prevNote.rawT1 = Math.max(prevNote.rawT1, rawT1);
+                prevNote.t1 = tieStart ? rawT1 : Math.max(prevNote.t0 + 0.04, rawT1 - 0.012);
+                if (!tieStart) openTies.delete(tieKey);
+                continue;
+              }
+
+              const slideKey = `${staffNum}_${voiceStr}`;
+              if (slideStop && openSlides.has(slideKey)) {
+                const prevSlide = openSlides.get(slideKey);
+                prevSlide.type = "ramp";
+                prevSlide.t1 = Math.max(prevSlide.t0 + 0.05, t0);
+                prevSlide.p1 = pitchCoord;
+                openSlides.delete(slideKey);
+              }
+
+              const spanSec = Math.max(0.04, rawT1 - t0);
+              const gateRatio = tieStart ? 1.0 : isStaccato ? 0.48 : isTenutoOrSlur ? 0.99 : 0.94;
+              const gatedT1 = t0 + Math.max(0.04, spanSec * gateRatio);
+
+              const a0 = Math.min(100, dynamicAmp + (isAccent ? 14 : 0));
+              const a1 = isAccent ? Math.max(25, dynamicAmp - 4) : Math.max(20, Math.round(dynamicAmp * 0.92));
+
+              const noteEntry = {
+                partIdx,
+                staffNum,
+                voiceStr,
+                type: (isStaccato && resolvedInst !== 100) || resolvedInst === 210 ? "point" : "step",
+                inst: resolvedInst,
+                t0: Math.round(t0 * 10000) / 10000,
+                t1: Math.round(gatedT1 * 10000) / 10000,
+                rawT1,
+                p0: Math.round(pitchCoord * 100000) / 100000,
+                p1: Math.round(pitchCoord * 100000) / 100000,
+                a0,
+                a1,
+                legato: isTenutoOrSlur
+              };
+
+              rawNotes.push(noteEntry);
+              if (tieStart) openTies.set(tieKey, noteEntry);
+              if (slideStart) openSlides.set(slideKey, noteEntry);
+            }
+          }
+        }
+      });
+
+      if (!rawNotes.length) {
+        throw new Error("No playable notes found in MusicXML file");
+      }
+
+      // 5. Assign Visual Poly-Tempo Streams (V1–V4) while preserving each note's exact `inst`
+      const numParts = partMeasuresList.length;
+      if (numParts === 1) {
+        // Solo instrument or Grand-Staff Piano: split staves & contrapuntal voices across V1..V4
+        const staves = Array.from(new Set(rawNotes.map(n => n.staffNum))).sort((a, b) => a - b);
+        const voicesByStaff = new Map();
+        for (const n of rawNotes) {
+          if (!voicesByStaff.has(n.staffNum)) voicesByStaff.set(n.staffNum, []);
+          const arr = voicesByStaff.get(n.staffNum);
+          if (!arr.includes(n.voiceStr)) arr.push(n.voiceStr);
+        }
+        for (const n of rawNotes) {
+          if (staves.length >= 2) {
+            const isUpper = n.staffNum === staves[0];
+            const vRank = voicesByStaff.get(n.staffNum).indexOf(n.voiceStr);
+            n.voice = isUpper ? (vRank === 0 ? 0 : 2) : (vRank === 0 ? 1 : 3);
+          } else {
+            const vRank = voicesByStaff.get(n.staffNum).indexOf(n.voiceStr);
+            n.voice = vRank % 4;
+          }
+        }
+      } else if (numParts === 2) {
+        // Duo (e.g., Violin/Voice + 2-staff Piano): Part 0 -> V1, Part 1 Staff 1 -> V2, Part 1 Staff 2 -> V3
+        const p1Staves = Array.from(new Set(rawNotes.filter(n => n.partIdx === 1).map(n => n.staffNum))).sort((a, b) => a - b);
+        for (const n of rawNotes) {
+          if (n.partIdx === 0) n.voice = 0;
+          else if (p1Staves.length >= 2 && n.staffNum !== p1Staves[0]) n.voice = 2;
+          else n.voice = 1;
+        }
+      } else if (numParts <= 4) {
+        for (const n of rawNotes) n.voice = Math.min(3, n.partIdx);
+      } else {
+        // 5+ Part Ensemble: place Percussion on V4, sort pitched parts by average register across V1..V4
+        const partStats = partMeasuresList.map((_, idx) => {
+          const pNotes = rawNotes.filter(n => n.partIdx === idx);
+          const isPerc = pNotes.length > 0 && pNotes.every(n => n.inst === 900);
+          const avgP = pNotes.length ? pNotes.reduce((s, n) => s + n.p0, 0) / pNotes.length : 4.0;
+          return { idx, isPerc, avgP };
+        });
+        const hasPercPart = partStats.some(s => s.isPerc);
+        const pitched = partStats.filter(s => !s.isPerc).sort((a, b) => b.avgP - a.avgP);
+        const partToVoice = new Map();
+        for (const s of partStats) {
+          if (s.isPerc) partToVoice.set(s.idx, 3);
+        }
+        const lanes = hasPercPart ? 3 : 4;
+        pitched.forEach((s, rank) => {
+          const lane = Math.min(lanes - 1, Math.floor((rank / Math.max(1, pitched.length)) * lanes));
+          partToVoice.set(s.idx, lane);
+        });
+        for (const n of rawNotes) {
+          n.voice = partToVoice.get(n.partIdx) ?? (n.partIdx % 4);
+        }
+      }
+
+      rawNotes.sort((a, b) => a.t0 - b.t0 || b.p0 - a.p0);
+
+      let maxEndSec = 4.0;
+      const vectors = rawNotes.map((n, idx) => {
+        if (n.t1 > maxEndSec) maxEndSec = n.t1;
+        return {
+          id: idx + 1,
+          type: n.type,
+          voice: n.voice,
+          inst: n.inst,
+          t0: n.t0,
+          t1: n.t1,
+          p0: n.p0,
+          p1: n.p1,
+          a0: n.a0,
+          a1: n.a1,
+          legato: n.legato,
+          modRate: 5.2,
+          modDepth: 0,
+          modDelay: 0.20
+        };
+      });
+
+      // Compute dominant instrument per voice stream V1..V4
+      const fallbackInst = vectors[0] ? vectors[0].inst : 100;
+      const voices = [0, 1, 2, 3].map(vIdx => {
+        const counts = new Map();
+        for (const vec of vectors) {
+          if (vec.voice === vIdx) counts.set(vec.inst, (counts.get(vec.inst) || 0) + 1);
+        }
+        let bestInst = fallbackInst;
+        let bestCnt = -1;
+        for (const [instId, cnt] of counts.entries()) {
+          if (cnt > bestCnt) { bestCnt = cnt; bestInst = instId; }
+        }
+        return { defaultInst: bestInst, lambda: 1.0, muted: false, solo: false };
+      });
+
+      const detectedGrid = hasNonQuarterMicrotones
+        ? "free"
+        : hasQuarterToneMicrotones
+        ? "24-EDO"
+        : "12-EDO";
+
+      // Summarize approximated instruments for badge/toast
+      const usedInstNames = Array.from(new Set(vectors.map(v => v.inst)))
+        .map(id => INSTRUMENTS.find(i => i.id === id)?.short || String(id));
+
+      return {
+        title: scoreTitle,
+        scoreDuration: Math.ceil((maxEndSec + 1.0) * 2) / 2,
+        pitchGrid: detectedGrid,
+        voices,
+        vectors,
+        mappingSummary: usedInstNames.join(", ")
+      };
+    }
+
+    async function handleImportedFile(file) {
+      try {
+        const nameLow = (file.name || "").toLowerCase();
+        const arrayBuf = await file.arrayBuffer();
+        const bytes = new Uint8Array(arrayBuf);
+
+        // Detect ZIP magic header PK\x03\x04 or .mxl extension
+        const isZipMxl = nameLow.endsWith(".mxl") ||
+          (bytes.length >= 4 && bytes[0] === 0x50 && bytes[1] === 0x4B && bytes[2] === 0x03 && bytes[3] === 0x04);
+
+        if (isZipMxl) {
+          const xmlText = await extractXmlFromMxlBuffer(arrayBuf);
+          applyImportedMusicXml(xmlText, file.name);
+          return;
+        }
+
+        const text = decodeXmlBytes(bytes).trim();
+        if (text.startsWith("{") || text.startsWith("[")) {
+          applyImportedJsonData(JSON.parse(text));
+          return;
+        }
+
+        if (text.startsWith("<") || nameLow.endsWith(".musicxml") || nameLow.endsWith(".xml")) {
+          applyImportedMusicXml(text, file.name);
+          return;
+        }
+
+        showToast("Unrecognized file — choose .json, .musicxml, .xml, or .mxl");
+      } catch (err) {
+        console.error(err);
+        showToast(err?.message || "Failed to import score file");
+      }
+    }
+
+    function applyImportedMusicXml(xmlText, filename) {
+      const parsed = parseMusicXmlToScore(xmlText, filename);
+      stopPlayback(true);
+
+      state.scoreDuration = parsed.scoreDuration;
+      state.pitchGrid = parsed.pitchGrid;
+      document.getElementById("selectPitchGrid").value = state.pitchGrid;
+
+      state.voices = parsed.voices;
+      state.tempoPoints = [
+        { t: 0, mult: 1.0 },
+        { t: state.scoreDuration, mult: 1.0 }
+      ];
+      state.vectors = parsed.vectors;
+      state.nextId = state.vectors.length + 1;
+      state.selectedId = state.vectors[0] ? state.vectors[0].id : null;
+      state.shaperMode = null;
+
+      state.activeInst = state.voices[state.activeVoice].defaultInst;
+      document.getElementById("selectActiveInst").value = String(state.activeInst);
+      if (state.vectors.some(v => v.inst === 100)) liveAudio.init();
+
+      setImportedScoreBadge(
+        `🎼 ${parsed.title}`,
+        `${parsed.title} • ${parsed.vectors.length} notes • Instruments: ${parsed.mappingSummary}`
+      );
+      renderVoiceCards();
+      fitScoreToView();
+      syncInspectorFromSelection();
+      updateToolHint();
+      showToast(`MusicXML: "${parsed.title}" (${parsed.vectors.length} notes → ${parsed.mappingSummary})`);
     }
 
     function initStudioBindings() {
@@ -3711,7 +4720,7 @@
       document.getElementById("btnExport").addEventListener("click", exportScoreJson);
       document.getElementById("btnImport").addEventListener("click", () => document.getElementById("fileImportInput").click());
       document.getElementById("fileImportInput").addEventListener("change", e => {
-        if (e.target.files && e.target.files[0]) importScoreJson(e.target.files[0]);
+        if (e.target.files && e.target.files[0]) handleImportedFile(e.target.files[0]);
         e.target.value = "";
       });
       document.getElementById("btnRenderWav").addEventListener("click", renderWavDownload);
@@ -3963,9 +4972,19 @@
     // Master 60-FPS Studio Render & Transport Tracking Loop
     function studioAnimationLoop() {
       if (state.isPlaying && liveAudio.ctx) {
+        pumpPlaybackSchedule();
         const elapsedReal = Math.max(0, liveAudio.ctx.currentTime - state.playStartAudioTime) + state.playOffsetRealSec;
         const curScore = activeTimeMap.realToScore(elapsedReal);
         state.currentConductorScoreSec = curScore;
+
+        if (state.autoFollow) {
+          const span = Math.max(2.0, state.view.tEnd - state.view.tStart);
+          if (curScore > state.view.tStart + span * 0.82 || curScore < state.view.tStart) {
+            state.view.tStart = Math.max(0, curScore - span * 0.15);
+            state.view.tEnd = state.view.tStart + span;
+            updateFloatingHudPosition();
+          }
+        }
 
         if (curScore >= state.scoreDuration) {
           if (state.loopEnabled) {
@@ -3974,32 +4993,32 @@
             stopPlayback(false);
             state.currentConductorScoreSec = state.scoreDuration;
           }
-        } else if (state.autoFollow) {
-          const span = state.view.tEnd - state.view.tStart;
-          if (curScore > state.view.tStart + span * 0.82 || curScore < state.view.tStart) {
-            state.view.tStart = Math.max(0, curScore - span * 0.18);
-            state.view.tEnd = state.view.tStart + span;
-            updateFloatingHudPosition();
-          }
         }
       }
 
-      document.getElementById("timeReadout").textContent =
-        `${state.currentConductorScoreSec.toFixed(2).padStart(5, "0")}s / ${state.scoreDuration.toFixed(1)}s`;
+      if (state.auditionAnim && performance.now() - state.auditionAnim.startRealMs > state.auditionAnim.durMs) {
+        state.auditionAnim = null;
+      }
+
+      const timeEl = document.getElementById("timeReadout");
+      if (timeEl) {
+        timeEl.textContent = `${state.currentConductorScoreSec.toFixed(2).padStart(5, "0")}s / ${state.scoreDuration.toFixed(1)}s`;
+      }
 
       drawScoreCanvas();
       drawMinimap();
       drawTempoCanvas();
       drawFftCanvas();
+
       requestAnimationFrame(studioAnimationLoop);
     }
 
-    window.addEventListener("load", () => {
+    window.onload = function () {
       initStudioBindings();
       setActiveTool("melodyShape");
       loadPreset("rhapsodyPiano");
-      requestAnimationFrame(studioAnimationLoop);
-    });
+      studioAnimationLoop();
+    };
   </script>
 </body>
 </html>
