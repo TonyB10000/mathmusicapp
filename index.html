@@ -2789,16 +2789,17 @@
         // 1. Handle active Melody Shaper Sub-Modes on currently selected Melody Shape!
         if (selVec && selVec.type === "melodyShape" && state.shaperSubMode) {
           if (state.shaperSubMode === "stretchHoriz" || state.shaperSubMode === "stretchAngle") {
+            const isHoriz = state.shaperSubMode === "stretchHoriz";
             const minDur = state.timeSnap > 0 ? state.timeSnap : 0.10;
             selVec.isPoint = false;
             selVec.t0 = snapT(selVec.t0);
             selVec.p0 = snapPitch(selVec.p0, state.pitchGrid); // Silent grid snap P0
             selVec.t1 = Math.max(selVec.t0 + minDur, Math.min(state.scoreDuration, sT > selVec.t0 ? sT : rawT + 0.5));
-            selVec.p1 = state.shaperSubMode === "stretchHoriz"
+            selVec.p1 = isHoriz
               ? selVec.p0
               : snapPitch(rawP, state.pitchGrid); // Silent grid snap P1
             state.shaperSubMode = null;
-            state.drag = { kind: "end", vec: selVec, lockHoriz: state.shaperSubMode === "stretchHoriz" };
+            state.drag = { kind: "end", vec: selVec, lockHoriz: isHoriz };
             syncInspector();
             return;
           }
@@ -3513,4 +3514,1055 @@
       });
 
       addOdePhrase(8.0, true, 60, 254, true);
-      for (const [t0, t1, s1, tp, s0] of [[8,8.96,2],[9,9.46,4],[9.5,9.96,6,"ramp",4],[10,10.46,6],[10.5,10.96,4],[11,11.46,2],[11.5,11.96,1],[12,12.96,-1],[13,13.46,1],[13.5,13.96,2],[14,14.72,1],[14.75,14.97,-3,"ramp",1],[15,15.92,-3,"wave"]])
+      for (const [t0, t1, s1, tp, s0] of [
+        [8, 8.96, 2], [9, 9.46, 4], [9.5, 9.96, 6, "ramp", 4],
+        [10, 10.46, 6], [10.5, 10.96, 4], [11, 11.46, 2], [11.5, 11.96, 1],
+        [12, 12.96, -1], [13, 13.46, 1], [13.5, 13.96, 2],
+        [14, 14.72, 1], [14.75, 14.97, -3, "ramp", 1], [15, 15.92, -3, "wave"]
+      ]) {
+        push({
+          type: tp || "step",
+          voice: 1,
+          inst: 101,
+          t0, t1,
+          p0: p12(4, s0 !== undefined ? s0 : s1),
+          p1: p12(4, s1),
+          a0: 52, a1: 56,
+          legato: true,
+          modDelay: 0.34, modDepth: 0.004
+        });
+      }
+      [
+        [8,2],[8.5,6],[9,4],[9.5,2],[10,-3],[10.5,-3],[11,2],[11.5,-3],
+        [12,-1],[12.5,-6],[13,-3],[13.5,2],[14,-3],[14.5,-3],[15,2],[15.5,-10]
+      ].forEach(([t, s]) => {
+        push({ type: "point", voice: 3, inst: 210, t0: t, t1: t + 0.35, p0: p12(3, s), a0: 58, a1: 14 });
+      });
+
+      // Phrase 3 (16.0s - 24.0s): Dominant Pedal, Crescendo & Bar-12 Syncopation
+      [
+        [16.0,16.47,4,58],[16.5,16.97,4,60],[17.0,17.47,6,64],[17.5,17.97,2,62],
+        [18.0,18.47,4,66],[18.5,18.73,6,70],[18.75,18.98,7,73],[19.0,19.47,6,74],[19.5,19.97,2,70],
+        [20.0,20.47,4,74],[20.5,20.73,6,78],[20.75,20.98,7,82],[21.0,21.47,6,84],[21.5,21.97,4,86],
+        [22.0,22.47,2,88],[22.5,22.97,4,90],[23.0,23.47,-3,93],[23.5,24.47,6,98]
+      ].forEach(([t0, t1, s, a]) => {
+        push({ type: "step", voice: 0, inst: 254, t0, t1, p0: p12(4, s), p1: p12(4, s), a0: a, a1: a - 2, legato: true });
+      });
+
+      [
+        [16.0,16.96,1,48],[17.0,17.46,2,52],[17.5,17.96,-1,50],
+        [18.0,18.46,1,54],[18.5,18.98,4,60],[19.0,19.46,2,60],[19.5,19.96,-1,58],
+        [20.0,20.46,1,64],[20.5,20.98,4,70],[21.0,21.46,2,72],[21.5,21.96,1,75],
+        [22.0,22.46,-1,78],[22.5,22.96,-1,82],[23.0,23.46,1,86],[23.5,24.46,9,90]
+      ].forEach(([t0, t1, s, a]) => {
+        push({ type: "step", voice: 1, inst: 110, t0, t1, p0: p12(4, s), p1: p12(4, s), a0: a, a1: a, legato: true });
+      });
+
+      // 6-second French Horn crescendo pedal on A3 + Sforzando Delta punch at 23.5s
+      push({ type: "step", voice: 2, inst: 300, t0: 16.0, t1: 21.96, p0: p12(3, 9), p1: p12(3, 9), a0: 34, a1: 86, legato: true });
+      push({ type: "step", voice: 2, inst: 300, t0: 22.0, t1: 22.46, p0: p12(3, 6), p1: p12(3, 6), a0: 80, a1: 82, legato: true });
+      push({ type: "step", voice: 2, inst: 300, t0: 22.5, t1: 22.96, p0: p12(3, 8), p1: p12(3, 8), a0: 84, a1: 88, legato: true });
+      push({ type: "step", voice: 2, inst: 300, t0: 23.0, t1: 23.46, p0: p12(4, 4), p1: p12(4, 4), a0: 88, a1: 92, legato: true });
+      push({ type: "delta", voice: 2, inst: 900, t0: 23.5, t1: 23.65, p0: p12(4, 2), p1: p12(4, 2), a0: 96, a1: 96 });
+
+      for (let i = 0; i < 12; i++) {
+        const tp = 16.0 + i * 0.5;
+        push({ type: "point", voice: 3, inst: 210, t0: tp, t1: tp + 0.32, p0: p12(2, 9), a0: 52 + i * 3, a1: 14 });
+      }
+      push({ type: "point", voice: 3, inst: 210, t0: 22.0, t1: 22.35, p0: p12(2, 11), a0: 86, a1: 15 });
+      push({ type: "point", voice: 3, inst: 210, t0: 22.5, t1: 22.85, p0: p12(2, 4), a0: 88, a1: 15 });
+      push({ type: "point", voice: 3, inst: 210, t0: 23.0, t1: 23.35, p0: p12(2, 9), a0: 92, a1: 18 });
+      push({ type: "step", voice: 3, inst: 200, t0: 23.5, t1: 24.46, p0: p12(3, 2), p1: p12(3, 2), a0: 94, a1: 88, legato: true });
+
+      // Phrase 4 (24.0s - 32.0s): Full 4-Voice Fortissimo Finale
+      addOdePhrase(24.0, true, 88, 254, true);
+      [
+        [24.5,24.96,9],[25.0,25.46,11],[25.5,25.96,13],[26.0,26.46,14],
+        [26.5,26.96,11],[27.0,27.46,9],[27.5,27.96,7],
+        [28.0,28.46,6],[28.5,28.96,6],[29.0,29.46,7],[29.5,29.96,9],
+        [30.0,30.72,7],[30.75,30.97,6],[31.0,31.92,6]
+      ].forEach(([t0, t1, s], idx, arr) => {
+        const end = idx === arr.length - 1;
+        push({
+          type: end ? "wave" : "step",
+          voice: 1, inst: 101,
+          t0, t1,
+          p0: p12(4, s), p1: p12(4, s),
+          a0: 88, a1: end ? 62 : 86,
+          legato: true, modDelay: 0.35, modDepth: 0.004
+        });
+      });
+
+      [
+        [24.0,24.96,2],[25.0,25.46,2],[25.5,25.96,4],[26.0,26.46,6],
+        [26.5,26.96,2],[27.0,27.46,2],[27.5,27.96,1],
+        [28.0,28.46,-1],[28.5,28.96,-3],[29.0,29.46,-1],[29.5,29.96,2],
+        [30.0,30.97,1],[31.0,31.92,-3]
+      ].forEach(([t0, t1, s], idx, arr) => {
+        push({
+          type: "step", voice: 2, inst: 300,
+          t0, t1,
+          p0: p12(4, s), p1: p12(4, s),
+          a0: 84, a1: idx === arr.length - 1 ? 58 : 82,
+          legato: true
+        });
+      });
+      push({ type: "delta", voice: 2, inst: 900, t0: 31.0, t1: 31.15, p0: p12(4, 2), p1: p12(4, 2), a0: 100, a1: 100 });
+
+      [
+        [24.5,24.96,14],[25.0,25.46,7],[25.5,25.96,9],[26.0,26.46,14],
+        [26.5,26.96,7],[27.0,27.46,9],[27.5,27.96,9],
+        [28.0,28.46,11],[28.5,28.96,6],[29.0,29.46,7],[29.5,29.96,14],
+        [30.0,30.97,9],[31.0,31.92,2]
+      ].forEach(([t0, t1, s], idx, arr) => {
+        push({
+          type: "step", voice: 3, inst: 200,
+          t0, t1,
+          p0: p12(2, s), p1: p12(2, s),
+          a0: 90, a1: idx === arr.length - 1 ? 64 : 88,
+          legato: true
+        });
+      });
+
+      return {
+        scoreDuration: 32,
+        pitchGrid: "12-EDO",
+        loopEnabled: false,
+        hallReverb: 0.40,
+        voices: [
+          { defaultInst: 254, lambda: 1.0 },
+          { defaultInst: 101, lambda: 1.0 },
+          { defaultInst: 300, lambda: 1.0 },
+          { defaultInst: 200, lambda: 1.0 }
+        ],
+        tempoPoints: [
+          { t: 0.0, mult: 0.96 },
+          { t: 7.5, mult: 0.90 },
+          { t: 8.2, mult: 1.02 },
+          { t: 15.5, mult: 0.90 },
+          { t: 16.2, mult: 1.04 },
+          { t: 23.2, mult: 0.88 },
+          { t: 24.0, mult: 1.06 },
+          { t: 30.5, mult: 0.94 },
+          { t: 32.0, mult: 0.80 }
+        ],
+        vectors: vecs
+      };
+    }
+
+    // =============================================================================
+    // 10. UI HELPERS: TOAST, VOICES RACK, INSPECTOR SYNC & PRESET LOADER
+    // =============================================================================
+    let toastTimer = null;
+    function showToast(msg) {
+      const el = document.getElementById("statusToast");
+      if (!el) return;
+      el.textContent = msg;
+      el.classList.remove("opacity-0");
+      el.classList.add("opacity-100");
+      if (toastTimer) clearTimeout(toastTimer);
+      toastTimer = setTimeout(() => {
+        el.classList.remove("opacity-100");
+        el.classList.add("opacity-0");
+      }, 2600);
+    }
+
+    function setActiveTool(toolName) {
+      state.activeTool = toolName;
+      state.shaperSubMode = null;
+      document.querySelectorAll(".tool-btn").forEach(btn => {
+        btn.classList.toggle("active", btn.dataset.tool === toolName);
+      });
+      positionFloatingHud();
+    }
+
+    function renderVoicesRack() {
+      const rack = document.getElementById("voicesRack");
+      rack.innerHTML = "";
+      VOICES.forEach(v => {
+        const isActive = state.activeVoice === v.id;
+        const card = document.createElement("div");
+        card.className = `rounded-lg p-2 border transition cursor-pointer ${
+          isActive ? "bg-slate-900/95 border-cyan-500/70 shadow-md shadow-cyan-950/50" : "bg-slate-950/70 border-slate-800/90 hover:border-slate-700"
+        }`;
+
+        const instOptions = INSTRUMENTS.map(inst =>
+          `<option value="${inst.id}" ${v.defaultInst === inst.id ? "selected" : ""}>${inst.id} ${inst.short}</option>`
+        ).join("");
+
+        card.innerHTML = `
+          <div class="flex items-center justify-between gap-1 mb-1.5">
+            <div class="flex items-center gap-1.5">
+              <span class="w-2.5 h-2.5 rounded-full inline-block" style="background:${v.color}"></span>
+              <span class="font-bold text-xs text-white mono">${v.code}</span>
+              ${isActive ? '<span class="text-[9px] px-1.5 py-0.2 rounded bg-cyan-500/20 text-cyan-300 border border-cyan-500/40">Draw</span>' : ''}
+            </div>
+            <div class="flex items-center gap-1">
+              <button data-act="mute" class="px-1.5 py-0.5 rounded text-[10px] font-bold border transition ${
+                v.mute ? "bg-rose-500/30 border-rose-400 text-rose-200" : "bg-slate-800 border-slate-700 text-slate-400 hover:text-white"
+              }" title="Mute ${v.code}">M</button>
+              <button data-act="solo" class="px-1.5 py-0.5 rounded text-[10px] font-bold border transition ${
+                v.solo ? "bg-amber-500/30 border-amber-400 text-amber-200" : "bg-slate-800 border-slate-700 text-slate-400 hover:text-white"
+              }" title="Solo ${v.code}">S</button>
+            </div>
+          </div>
+
+          <div class="flex items-center gap-1 mb-1.5">
+            <select data-act="inst" class="flex-1 bg-slate-900 border border-slate-700/90 rounded px-1.5 py-0.5 text-[11px] mono text-slate-200 focus:outline-none">
+              ${instOptions}
+            </select>
+            <button data-act="assignAll" class="px-1.5 py-0.5 rounded bg-slate-800 hover:bg-slate-700 border border-slate-700 text-[10px] text-cyan-300 transition" title="Assign this instrument to all objects in ${v.code}">
+              Assign All
+            </button>
+          </div>
+
+          <div class="flex items-center justify-between gap-1 text-[10px]">
+            <div class="flex items-center gap-1">
+              <span class="text-slate-400 mono">λ=</span>
+              <input data-act="lambda" type="number" step="0.01" min="0.2" max="4.0" value="${v.lambda.toFixed(3)}" class="w-14 bg-slate-900 border border-slate-800 rounded px-1 py-0.5 mono text-cyan-200 text-[10px] focus:outline-none" />
+            </div>
+            <div class="flex items-center gap-0.5">
+              <button data-ratio="1" class="px-1 py-0.5 rounded bg-slate-900 hover:bg-slate-800 border border-slate-800 mono text-slate-300">1×</button>
+              <button data-ratio="1.5" class="px-1 py-0.5 rounded bg-slate-900 hover:bg-slate-800 border border-slate-800 mono text-slate-300">3/2</button>
+              <button data-ratio="1.41421" class="px-1 py-0.5 rounded bg-slate-900 hover:bg-slate-800 border border-slate-800 mono text-amber-300">√2</button>
+              <button data-ratio="1.61803" class="px-1 py-0.5 rounded bg-slate-900 hover:bg-slate-800 border border-slate-800 mono text-violet-300">φ</button>
+            </div>
+          </div>
+        `;
+
+        card.addEventListener("click", e => {
+          if (e.target.closest("button, select, input")) return;
+          state.activeVoice = v.id;
+          renderVoicesRack();
+        });
+
+        card.querySelector('[data-act="mute"]').addEventListener("click", e => {
+          e.stopPropagation();
+          v.mute = !v.mute;
+          renderVoicesRack();
+        });
+
+        card.querySelector('[data-act="solo"]').addEventListener("click", e => {
+          e.stopPropagation();
+          v.solo = !v.solo;
+          renderVoicesRack();
+        });
+
+        card.querySelector('[data-act="inst"]').addEventListener("change", e => {
+          v.defaultInst = Number(e.target.value);
+          state.activeVoice = v.id;
+          renderVoicesRack();
+        });
+
+        card.querySelector('[data-act="assignAll"]').addEventListener("click", e => {
+          e.stopPropagation();
+          let count = 0;
+          for (const vec of state.vectors) {
+            if (vec.voice === v.id) { vec.inst = v.defaultInst; count++; }
+          }
+          syncInspector();
+          showToast(`Assigned Instrument ${v.defaultInst} to ${count} object${count === 1 ? "" : "s"} on ${v.code}`);
+        });
+
+        card.querySelector('[data-act="lambda"]').addEventListener("change", e => {
+          v.lambda = Math.max(0.2, Math.min(4.0, Number(e.target.value) || 1.0));
+          renderVoicesRack();
+        });
+
+        card.querySelectorAll("[data-ratio]").forEach(btn => {
+          btn.addEventListener("click", e => {
+            e.stopPropagation();
+            v.lambda = Number(btn.dataset.ratio);
+            renderVoicesRack();
+            showToast(`${v.code} poly-tempo speed λ = ${v.lambda.toFixed(4)}`);
+          });
+        });
+
+        rack.appendChild(card);
+      });
+    }
+
+    function syncInspector() {
+      const vec = state.vectors.find(v => v.id === state.selectedId);
+      const form = document.getElementById("inspectorForm");
+      const hint = document.getElementById("inspectorHint");
+      const tupleEl = document.getElementById("tupleReadout");
+
+      if (!vec) {
+        form.classList.add("hidden");
+        hint.classList.remove("hidden");
+        tupleEl.textContent = "Select or place a Melody Shape or Vector primitive on the canvas.";
+        positionFloatingHud();
+        return;
+      }
+
+      form.classList.remove("hidden");
+      hint.classList.add("hidden");
+
+      const instId = normalizeInstId(vec.inst ?? 254);
+      const vCode = VOICES[vec.voice]?.code || "V1";
+
+      // Mathematical Tuple / Function Summary
+      if (vec.type === "melodyShape") {
+        const steps = quantizeMelodyShape(vec, state.pitchGrid);
+        const p0Lbl = formatPitchLabel(vec.p0, state.pitchGrid);
+        if (!isMelodyShapeStretched(vec)) {
+          tupleEl.innerHTML = `<span class="text-white font-semibold">${vCode} Melody Point</span> ⟨p=${vec.p0.toFixed(4)} [${p0Lbl}], t₀=${vec.t0.toFixed(2)}s, gate=${Number(vec.noteDur ?? 0.28).toFixed(2)}s, I=${instId}, A=${Math.round(vec.a0)}⟩`;
+        } else {
+          const p1Lbl = formatPitchLabel(vec.p1, state.pitchGrid);
+          const curveTag = vec.hasBezier ? "Quadratic Bézier B(u)" : "Linear Segment";
+          const warbTag = vec.hasWarble && vec.warbleDepth > 0
+            ? ` + Warble(±${Math.round(vec.warbleDepth * 1200)}¢ @ ${Number(vec.warbleRate).toFixed(1)}Hz)`
+            : "";
+          tupleEl.innerHTML = `<span class="text-white font-semibold">${vCode} Melody Shape</span> [${vec.t0.toFixed(2)}s→${vec.t1.toFixed(2)}s] ${p0Lbl} → ${p1Lbl}<br><span class="text-fuchsia-300">${curveTag}${warbTag}</span> → <span class="text-emerald-300">${steps.length} ${state.pitchGrid} steps</span>`;
+        }
+
+        document.getElementById("wrapMelodyShaperControls").classList.remove("hidden");
+        document.getElementById("lblStepCountBadge").textContent = `${steps.length} ${state.pitchGrid} step${steps.length === 1 ? "" : "s"}`;
+
+        const stretched = isMelodyShapeStretched(vec);
+        document.getElementById("wrapPointGate").classList.toggle("hidden", stretched);
+        document.getElementById("wrapQuantGrain").classList.toggle("hidden", !stretched);
+        document.getElementById("wrapMelodyWarbleSliders").classList.toggle("hidden", !stretched);
+        document.getElementById("wrapMelodyBezierInfo").classList.toggle("hidden", !stretched);
+
+        const nd = Number(vec.noteDur ?? 0.28);
+        document.getElementById("inspNoteDur").value = nd;
+        document.getElementById("lblNoteDur").textContent = `${nd.toFixed(2)}s`;
+
+        const gr = Number(vec.quantizeGrain ?? 0.035);
+        document.getElementById("inspQuantGrain").value = gr;
+        document.getElementById("lblQuantGrain").textContent = `${Math.round(gr * 1000)} ms`;
+
+        const wDepth = vec.hasWarble ? Number(vec.warbleDepth ?? 0) : 0;
+        const wRate = Number(vec.warbleRate ?? 6.0);
+        document.getElementById("inspShapeWarbleDepth").value = wDepth;
+        document.getElementById("lblShapeWarbleDepth").textContent = `±${Math.round(wDepth * 1200)}¢`;
+        document.getElementById("inspShapeWarbleRate").value = wRate;
+        document.getElementById("lblShapeWarbleRate").textContent = `${wRate.toFixed(1)} Hz`;
+
+        document.getElementById("lblBezierCoords").textContent = vec.hasBezier
+          ? `⌒ C=(${Number(vec.bezierT).toFixed(2)}s, p=${Number(vec.bezierP).toFixed(3)})`
+          : "Bézier: Linear (Off)";
+      } else {
+        document.getElementById("wrapMelodyShaperControls").classList.add("hidden");
+        const pLbl = formatPitchLabel(vec.p0, state.pitchGrid);
+        tupleEl.innerHTML = `<span class="text-white font-semibold">${vCode} ${vec.type.toUpperCase()}</span> ⟨p₀=${Number(vec.p0).toFixed(4)} [${pLbl}], I=${instId}, A=${Math.round(vec.a0)}→${Math.round(vec.a1 ?? vec.a0)}⟩`;
+      }
+
+      document.getElementById("inspType").value = vec.type;
+      document.getElementById("inspVoice").value = String(vec.voice);
+      document.getElementById("inspInst").value = String(instId);
+      document.getElementById("inspT0").value = Number(vec.t0).toFixed(2);
+      document.getElementById("inspT1").value = Number(vec.t1 ?? vec.t0).toFixed(2);
+      document.getElementById("inspP0").value = Number(vec.p0).toFixed(4);
+      document.getElementById("inspP1").value = Number(vec.p1 ?? vec.p0).toFixed(4);
+
+      const singleEvent = vec.type === "point" || vec.type === "delta" || (vec.type === "melodyShape" && !isMelodyShapeStretched(vec));
+      document.getElementById("wrapT1").classList.toggle("opacity-40", singleEvent);
+      document.getElementById("wrapP1").classList.toggle("opacity-40", singleEvent || vec.type === "step");
+
+      const a0 = Math.round(Number(vec.a0 ?? 80));
+      const a1 = Math.round(Number(vec.a1 ?? a0));
+      document.getElementById("inspA0").value = a0;
+      document.getElementById("lblA0").textContent = a0;
+      document.getElementById("inspA1").value = a1;
+      document.getElementById("lblA1").textContent = a1;
+
+      document.getElementById("inspLegato").checked = vec.type === "melodyShape" ? (vec.legato !== false) : !!vec.legato;
+
+      const isWave = vec.type === "wave";
+      document.getElementById("wrapWaveControls").classList.toggle("hidden", !isWave);
+      if (isWave) {
+        const md = Number(vec.modDepth ?? 0.0045);
+        const mr = Number(vec.modRate ?? 5.2);
+        const dl = Number(vec.modDelay ?? 0.30);
+        document.getElementById("inspModDepth").value = md;
+        document.getElementById("lblModDepth").textContent = `${md.toFixed(4)} oct (±${Math.round(md * 1200)}¢)`;
+        document.getElementById("inspModRate").value = mr;
+        document.getElementById("lblModRate").textContent = mr.toFixed(1);
+        document.getElementById("inspModDelay").value = dl;
+        document.getElementById("lblModDelay").textContent = `${dl.toFixed(2)}s`;
+      }
+
+      positionFloatingHud();
+    }
+
+    function toggleShaperSubMode(mode) {
+      const vec = state.vectors.find(v => v.id === state.selectedId);
+      if (!vec || vec.type !== "melodyShape") {
+        showToast("Select or place a Melody Shape first");
+        return;
+      }
+      // If user clicks Bezier or Warble on an unstretched single point, auto-stretch 1.0s sustain so they can sculpt right away!
+      if ((mode === "bezier" || mode === "warble") && !isMelodyShapeStretched(vec)) {
+        vec.isPoint = false;
+        vec.p0 = snapPitch(vec.p0, state.pitchGrid);
+        vec.t1 = Math.min(state.scoreDuration, vec.t0 + 1.0);
+        vec.p1 = vec.p0;
+        showToast("Extended 1.0s sustain — now click & drag off the line!");
+      }
+      state.shaperSubMode = (state.shaperSubMode === mode) ? null : mode;
+      syncInspector();
+    }
+
+    function loadPreset(key) {
+      stopPlayback(true);
+      let data;
+      if (key === "mountainKing") data = buildMountainKingPreset();
+      else if (key === "morningMood") data = buildMorningMoodPreset();
+      else if (key === "odeToJoy") data = buildExpressiveOdeToJoyPreset();
+      else data = buildSpectralDawnPreset();
+
+      state.scoreDuration = data.scoreDuration || 18;
+      document.getElementById("inputScoreEnd").value = state.scoreDuration;
+
+      state.pitchGrid = data.pitchGrid || "12-EDO";
+      document.getElementById("selectPitchGrid").value = state.pitchGrid;
+
+      state.loopEnabled = !!data.loopEnabled;
+      document.getElementById("btnLoop").textContent = `↻ Loop: ${state.loopEnabled ? "ON" : "OFF"}`;
+      document.getElementById("btnLoop").classList.toggle("pill-active", state.loopEnabled);
+
+      state.hallReverb = data.hallReverb ?? 0.36;
+      document.getElementById("sliderHallMix").value = Math.round(state.hallReverb * 100);
+      document.getElementById("lblHallMix").textContent = `${Math.round(state.hallReverb * 100)}%`;
+      liveAudio.updateHallMix(state.hallReverb);
+
+      if (data.voices) {
+        data.voices.forEach((vc, idx) => {
+          if (VOICES[idx]) {
+            VOICES[idx].defaultInst = vc.defaultInst ?? VOICES[idx].defaultInst;
+            VOICES[idx].lambda = vc.lambda ?? 1.0;
+            VOICES[idx].mute = false;
+            VOICES[idx].solo = false;
+            VOICES[idx].pos = 0;
+          }
+        });
+      }
+
+      state.tempoPoints = (data.tempoPoints || [{ t: 0, mult: 1 }, { t: state.scoreDuration, mult: 1 }]).map(p => ({ ...p }));
+      state.vectors = data.vectors.map((v, i) => ({ ...v, id: i + 1 }));
+      state.nextId = state.vectors.length + 1;
+      state.shaperSubMode = null;
+
+      // Auto-select first Melody Shape in Spectral Dawn so user sees Bezier/Warble handles & Floating HUD right away
+      const firstShape = state.vectors.find(v => v.type === "melodyShape");
+      state.selectedId = firstShape ? firstShape.id : null;
+
+      renderVoicesRack();
+      fitScoreViewport();
+      syncInspector();
+    }
+
+    // =============================================================================
+    // 11. JSON SCORE EXPORT & BACKWARD-COMPATIBLE IMPORT (STAGE 1, 2, & 3)
+    // =============================================================================
+    function exportScoreJson() {
+      const payload = {
+        app: "Spectral Tones — A Harmonic Calculus Studio",
+        version: "3.0",
+        stage: 3,
+        exportedAt: new Date().toISOString(),
+        pitchGrid: state.pitchGrid,
+        timeSnap: state.timeSnap,
+        scoreDuration: state.scoreDuration,
+        loopEnabled: state.loopEnabled,
+        masterVol: state.masterVol,
+        hallReverb: state.hallReverb,
+        mutation: { ...state.mutation },
+        tempoPoints: state.tempoPoints.map(p => ({ t: Number(p.t.toFixed(3)), mult: Number(p.mult.toFixed(3)) })),
+        voices: VOICES.map(v => ({
+          id: v.code,
+          index: v.id,
+          lambda: v.lambda,
+          defaultInst: v.defaultInst,
+          mute: v.mute,
+          solo: v.solo
+        })),
+        vectors: state.vectors.map(v => ({ ...v }))
+      };
+
+      const blob = new Blob([JSON.stringify(payload, null, 2)], { type: "application/json" });
+      const url = URL.createObjectURL(blob);
+      const a = document.createElement("a");
+      a.href = url;
+      a.download = "spectral_tones_score.json";
+      document.body.appendChild(a);
+      a.click();
+      a.remove();
+      setTimeout(() => URL.revokeObjectURL(url), 4000);
+      showToast(`Exported spectral_tones_score.json (${state.vectors.length} objects)`);
+    }
+
+    function importScoreJson(file) {
+      const reader = new FileReader();
+      reader.onload = ev => {
+        try {
+          const data = JSON.parse(ev.target.result);
+          stopPlayback(true);
+
+          const rawList = Array.isArray(data.vectors)
+            ? data.vectors
+            : Array.isArray(data.events)
+              ? data.events
+              : Array.isArray(data.primitives) ? data.primitives : [];
+
+          if (!rawList.length) {
+            showToast("JSON file contains no vector/melody objects");
+            return;
+          }
+
+          // Grid mode normalization
+          const rawGrid = String(data.pitchGrid || data.grid || data.snapGrid || data.gridMode || "12-EDO");
+          if (rawGrid.includes("24")) state.pitchGrid = "24-EDO";
+          else if (rawGrid.toLowerCase().includes("partch") || rawGrid.includes("43")) state.pitchGrid = "partch43";
+          else if (rawGrid.toLowerCase().includes("free") || rawGrid.toLowerCase().includes("cont")) state.pitchGrid = "free";
+          else state.pitchGrid = "12-EDO";
+          document.getElementById("selectPitchGrid").value = state.pitchGrid;
+
+          // Voices
+          if (Array.isArray(data.voices)) {
+            data.voices.forEach((vc, idx) => {
+              if (!VOICES[idx]) return;
+              VOICES[idx].lambda = Number(vc.lambda ?? vc.speed ?? data.voiceSpeeds?.[idx] ?? 1.0) || 1.0;
+              if (vc.defaultInst) VOICES[idx].defaultInst = normalizeInstId(vc.defaultInst);
+              VOICES[idx].mute = !!(vc.mute ?? vc.muted);
+              VOICES[idx].solo = !!vc.solo;
+              VOICES[idx].pos = 0;
+            });
+          } else if (Array.isArray(data.voiceSpeeds)) {
+            data.voiceSpeeds.forEach((spd, idx) => {
+              if (VOICES[idx]) VOICES[idx].lambda = Number(spd) || 1.0;
+            });
+          }
+
+          let maxT = Number(data.scoreDuration ?? data.duration ?? data.totalTime ?? data.loopEnd ?? 16) || 16;
+          const imported = [];
+          let idCounter = 1;
+
+          for (const item of rawList) {
+            let vIdx = 0;
+            if (typeof item.voice === "number") vIdx = Math.max(0, Math.min(3, item.voice));
+            else if (typeof item.voiceId === "string") {
+              const m = item.voiceId.match(/(\d)/);
+              if (m) vIdx = Math.max(0, Math.min(3, Number(m[1]) - 1));
+            }
+            const t0 = Math.max(0, Number(item.t0 ?? item.start ?? 0));
+            const dur = Math.max(0.02, Number(item.duration ?? ((item.t1 ?? item.end ?? t0 + 0.3) - t0)));
+            const isShape = item.type === "melodyShape";
+            const isPt = isShape ? !!item.isPoint : false;
+            const t1 = isPt ? t0 : Number(item.t1 ?? item.end ?? (t0 + dur));
+            const p0 = Number(item.p0 ?? item.p ?? 4.0);
+            const p1 = Number(item.p1 ?? p0);
+            const a0 = Number(item.a0 ?? item.A ?? 75);
+            const a1 = Number(item.a1 ?? a0);
+            const inst = normalizeInstId(item.inst ?? item.instrument ?? item.I ?? VOICES[vIdx].defaultInst);
+
+            if (t1 > maxT) maxT = t1;
+
+            imported.push({
+              id: idCounter++,
+              type: item.type || "step",
+              isPoint: isPt,
+              noteDur: Number(item.noteDur ?? 0.28),
+              voice: vIdx,
+              inst,
+              t0,
+              t1,
+              p0,
+              p1,
+              a0,
+              a1,
+              hasBezier: !!item.hasBezier,
+              bezierT: Number(item.bezierT ?? (0.5 * (t0 + t1))),
+              bezierP: Number(item.bezierP ?? (0.5 * (p0 + p1))),
+              hasWarble: !!item.hasWarble,
+              warbleDepth: Number(item.warbleDepth ?? 0),
+              warbleRate: Number(item.warbleRate ?? 6.0),
+              warbleSign: item.warbleSign === -1 ? -1 : 1,
+              quantizeGrain: Number(item.quantizeGrain ?? 0.035),
+              modRate: Number(item.modRate ?? 5.2),
+              modDepth: Number(item.modDepth ?? 0.0045),
+              modDelay: Number(item.modDelay ?? 0.30),
+              legato: item.legato !== undefined ? !!item.legato : isShape
+            });
+          }
+
+          state.scoreDuration = Math.ceil(maxT);
+          document.getElementById("inputScoreEnd").value = state.scoreDuration;
+
+          if (Array.isArray(data.tempoPoints) && data.tempoPoints.length >= 2) {
+            state.tempoPoints = data.tempoPoints.map(p => ({ t: Number(p.t), mult: Number(p.mult) }));
+          } else {
+            state.tempoPoints = [{ t: 0, mult: 1.0 }, { t: state.scoreDuration, mult: 1.0 }];
+          }
+
+          if (data.mutation) {
+            state.mutation.skew = Number(data.mutation.skew) || 0;
+            state.mutation.detune = Number(data.mutation.detune) || 0;
+            state.mutation.formant = Number(data.mutation.formant) || 0;
+            document.getElementById("sliderMutSkew").value = Math.round(state.mutation.skew * 100);
+            document.getElementById("lblMutSkew").textContent = `${Math.round(state.mutation.skew * 100)}%`;
+            document.getElementById("sliderMutDetune").value = Math.round(state.mutation.detune * 100);
+            document.getElementById("lblMutDetune").textContent = `${Math.round(state.mutation.detune * 100)}%`;
+            document.getElementById("sliderMutFormant").value = Math.round(state.mutation.formant * 100);
+            document.getElementById("lblMutFormant").textContent = `${Math.round(state.mutation.formant * 100)}%`;
+          }
+
+          state.vectors = imported;
+          state.nextId = idCounter;
+          state.selectedId = imported[0]?.id ?? null;
+          state.shaperSubMode = null;
+
+          renderVoicesRack();
+          fitScoreViewport();
+          syncInspector();
+          showToast(`Imported "${data.title || file.name}" (${imported.length} objects)`);
+        } catch (err) {
+          showToast("Import failed: " + err.message);
+        }
+      };
+      reader.readAsText(file);
+    }
+
+    // =============================================================================
+    // 12. WIRE ALL STUDIO CONTROLS, HUD BUTTONS & KEYBOARD SHORTCUTS
+    // =============================================================================
+    function initUiBindings() {
+      // Populate Inspector Instrument Dropdown
+      const inspInst = document.getElementById("inspInst");
+      inspInst.innerHTML = INSTRUMENTS.map(i => `<option value="${i.id}">${i.name}</option>`).join("");
+
+      // Prevent floating HUD clicks from bubbling onto scoreCanvas
+      const floatHud = document.getElementById("melodyFloatingHud");
+      floatHud.addEventListener("mousedown", e => e.stopPropagation());
+
+      // Transport Bar
+      document.getElementById("btnPlay").addEventListener("click", () => {
+        if (state.isPlaying) pausePlayback();
+        else startPlayback();
+      });
+      document.getElementById("btnStop").addEventListener("click", () => stopPlayback(true));
+
+      document.getElementById("btnLoop").addEventListener("click", e => {
+        state.loopEnabled = !state.loopEnabled;
+        e.currentTarget.textContent = `↻ Loop: ${state.loopEnabled ? "ON" : "OFF"}`;
+        e.currentTarget.classList.toggle("pill-active", state.loopEnabled);
+      });
+
+      document.getElementById("btnAutoFollow").addEventListener("click", e => {
+        state.autoFollow = !state.autoFollow;
+        e.currentTarget.textContent = `⇢ Follow: ${state.autoFollow ? "ON" : "OFF"}`;
+        e.currentTarget.classList.toggle("pill-active", state.autoFollow);
+      });
+
+      document.getElementById("btnFitScore").addEventListener("click", () => {
+        fitScoreViewport();
+        showToast("Viewport fitted to full score");
+      });
+
+      document.getElementById("btnClearTop").addEventListener("click", () => {
+        stopPlayback(true);
+        state.vectors = [];
+        state.selectedId = null;
+        state.shaperSubMode = null;
+        state.tempoPoints = [{ t: 0, mult: 1.0 }, { t: state.scoreDuration, mult: 1.0 }];
+        syncInspector();
+        showToast("Canvas cleared — click with ✦ Melody Shaper to place notes!");
+      });
+
+      // Pitch Grid Selector: Live endpoint re-snap & staircase re-quantization!
+      document.getElementById("selectPitchGrid").addEventListener("change", e => {
+        state.pitchGrid = e.target.value;
+        if (state.pitchGrid !== "free") {
+          for (const v of state.vectors) {
+            if (v.type === "melodyShape") {
+              v.p0 = snapPitch(v.p0, state.pitchGrid);
+              v.p1 = v.isPoint ? v.p0 : snapPitch(v.p1, state.pitchGrid);
+            }
+          }
+        }
+        syncInspector();
+        showToast(`Active Grid: ${e.target.options[e.target.selectedIndex].text} — curves re-quantized`);
+      });
+
+      // Presets & File I/O
+      document.getElementById("selectPreset").addEventListener("change", e => {
+        loadPreset(e.target.value);
+        showToast(`Loaded preset: ${e.target.options[e.target.selectedIndex].text}`);
+      });
+
+      const fileInput = document.getElementById("fileImportInput");
+      document.getElementById("btnImportFile").addEventListener("click", () => fileInput.click());
+      fileInput.addEventListener("change", e => {
+        if (e.target.files?.[0]) {
+          importScoreJson(e.target.files[0]);
+          e.target.value = "";
+        }
+      });
+      document.getElementById("btnExportFile").addEventListener("click", exportScoreJson);
+      document.getElementById("btnRenderWav").addEventListener("click", renderWavDownload);
+
+      // Secondary Toolbar Tools
+      document.querySelectorAll(".tool-btn").forEach(btn => {
+        btn.addEventListener("click", () => setActiveTool(btn.dataset.tool));
+      });
+
+      document.getElementById("chkShowGridSteps").addEventListener("change", e => {
+        state.showGridSteps = e.target.checked;
+      });
+
+      document.getElementById("selectTimeGrid").addEventListener("change", e => {
+        state.timeSnap = Number(e.target.value);
+      });
+
+      document.getElementById("inputScoreEnd").addEventListener("change", e => {
+        state.scoreDuration = Math.max(4, Math.min(180, Number(e.target.value) || 18));
+        e.target.value = state.scoreDuration;
+        const last = state.tempoPoints[state.tempoPoints.length - 1];
+        if (last && last.t < state.scoreDuration) last.t = state.scoreDuration;
+      });
+
+      // Zoom Buttons
+      document.getElementById("btnTimeZoomIn").addEventListener("click", () => {
+        const mid = 0.5 * (state.viewT0 + state.viewT1);
+        const span = Math.max(2.0, (state.viewT1 - state.viewT0) * 0.75);
+        state.viewT0 = Math.max(0, mid - span * 0.5);
+        state.viewT1 = Math.min(state.scoreDuration, state.viewT0 + span);
+        positionFloatingHud();
+      });
+      document.getElementById("btnTimeZoomOut").addEventListener("click", () => {
+        const mid = 0.5 * (state.viewT0 + state.viewT1);
+        const span = Math.min(state.scoreDuration, (state.viewT1 - state.viewT0) * 1.35);
+        state.viewT0 = Math.max(0, Math.min(state.scoreDuration - span, mid - span * 0.5));
+        state.viewT1 = state.viewT0 + span;
+        positionFloatingHud();
+      });
+      document.getElementById("btnPitchZoomIn").addEventListener("click", () => {
+        const mid = 0.5 * (state.viewP0 + state.viewP1);
+        const span = Math.max(1.2, (state.viewP1 - state.viewP0) * 0.78);
+        state.viewP0 = Math.max(0.6, mid - span * 0.5);
+        state.viewP1 = Math.min(8.8, state.viewP0 + span);
+        positionFloatingHud();
+      });
+      document.getElementById("btnPitchZoomOut").addEventListener("click", () => {
+        const mid = 0.5 * (state.viewP0 + state.viewP1);
+        const span = Math.min(7.5, (state.viewP1 - state.viewP0) * 1.28);
+        state.viewP0 = Math.max(0.6, mid - span * 0.5);
+        state.viewP1 = Math.min(8.8, state.viewP0 + span);
+        positionFloatingHud();
+      });
+
+      // Left Rack Controls
+      document.getElementById("btnAlignVoices").addEventListener("click", () => {
+        for (const v of VOICES) { v.pos = 0; v.schedScorePos = 0; }
+        showToast("Aligned V1–V4 playheads to t = 0.00s");
+      });
+
+      document.getElementById("sliderMasterVol").addEventListener("input", e => {
+        state.masterVol = Number(e.target.value) / 100;
+        document.getElementById("lblMasterVol").textContent = `${e.target.value}%`;
+        liveAudio.updateMasterGain(state.masterVol);
+      });
+
+      document.getElementById("sliderHallMix").addEventListener("input", e => {
+        state.hallReverb = Number(e.target.value) / 100;
+        document.getElementById("lblHallMix").textContent = `${e.target.value}%`;
+        liveAudio.updateHallMix(state.hallReverb);
+      });
+
+      // Timbre Mutation Sliders
+      document.getElementById("sliderMutSkew").addEventListener("input", e => {
+        state.mutation.skew = Number(e.target.value) / 100;
+        document.getElementById("lblMutSkew").textContent = `${e.target.value}%`;
+      });
+      document.getElementById("sliderMutDetune").addEventListener("input", e => {
+        state.mutation.detune = Number(e.target.value) / 100;
+        document.getElementById("lblMutDetune").textContent = `${e.target.value}%`;
+      });
+      document.getElementById("sliderMutFormant").addEventListener("input", e => {
+        state.mutation.formant = Number(e.target.value) / 100;
+        document.getElementById("lblMutFormant").textContent = `${e.target.value}%`;
+      });
+      document.getElementById("btnResetMutation").addEventListener("click", () => {
+        state.mutation = { skew: 0, detune: 0, formant: 0 };
+        for (const [s, l] of [["sliderMutSkew","lblMutSkew"],["sliderMutDetune","lblMutDetune"],["sliderMutFormant","lblMutFormant"]]) {
+          document.getElementById(s).value = 0;
+          document.getElementById(l).textContent = "0%";
+        }
+        showToast("Timbre Mutation reset to natural acoustic models");
+      });
+
+      // Tempo / Rubato Curve Preset Buttons
+      document.getElementById("btnTempoFlat").addEventListener("click", () => {
+        state.tempoPoints = [{ t: 0, mult: 1.0 }, { t: state.scoreDuration, mult: 1.0 }];
+        showToast("Tempo curve reset to flat 1.00×");
+      });
+      document.getElementById("btnTempoRubato").addEventListener("click", () => {
+        const d = state.scoreDuration;
+        state.tempoPoints = [
+          { t: 0, mult: 0.94 },
+          { t: d * 0.25, mult: 1.08 },
+          { t: d * 0.50, mult: 0.90 },
+          { t: d * 0.78, mult: 1.07 },
+          { t: d, mult: 0.84 }
+        ];
+        showToast("Applied expressive phrase rubato curve τ(t)");
+      });
+      document.getElementById("btnTempoAccel").addEventListener("click", () => {
+        const d = state.scoreDuration;
+        state.tempoPoints = [
+          { t: 0, mult: 0.75 },
+          { t: d * 0.45, mult: 1.15 },
+          { t: d * 0.80, mult: 1.55 },
+          { t: d, mult: 1.85 }
+        ];
+        showToast("Applied continuous accelerando curve (0.75× → 1.85×)");
+      });
+
+      // Floating Melody Shaping HUD & Synced Inspector Shaping Buttons
+      document.getElementById("hudBtnStretchHoriz").addEventListener("click", () => toggleShaperSubMode("stretchHoriz"));
+      document.getElementById("hudBtnStretchAngle").addEventListener("click", () => toggleShaperSubMode("stretchAngle"));
+      document.getElementById("hudBtnBezier").addEventListener("click", () => toggleShaperSubMode("bezier"));
+      document.getElementById("hudBtnWarble").addEventListener("click", () => toggleShaperSubMode("warble"));
+      document.getElementById("hudBtnAudition").addEventListener("click", () => auditionSelectedShape());
+
+      document.getElementById("inspBtnStretchHoriz").addEventListener("click", () => toggleShaperSubMode("stretchHoriz"));
+      document.getElementById("inspBtnStretchAngle").addEventListener("click", () => toggleShaperSubMode("stretchAngle"));
+      document.getElementById("inspBtnBezier").addEventListener("click", () => toggleShaperSubMode("bezier"));
+      document.getElementById("inspBtnWarble").addEventListener("click", () => toggleShaperSubMode("warble"));
+
+      const clearBezier = () => {
+        const vec = state.vectors.find(v => v.id === state.selectedId);
+        if (vec && vec.type === "melodyShape") {
+          vec.hasBezier = false;
+          if (state.shaperSubMode === "bezier") state.shaperSubMode = null;
+          syncInspector();
+          showToast("Reset Bézier curve to straight line");
+        }
+      };
+      const clearWarble = () => {
+        const vec = state.vectors.find(v => v.id === state.selectedId);
+        if (vec && vec.type === "melodyShape") {
+          vec.hasWarble = false;
+          vec.warbleDepth = 0;
+          if (state.shaperSubMode === "warble") state.shaperSubMode = null;
+          syncInspector();
+          showToast("Cleared Warble sine overlay");
+        }
+      };
+      document.getElementById("hudBtnResetBezier").addEventListener("click", clearBezier);
+      document.getElementById("inspBtnResetBezier").addEventListener("click", clearBezier);
+      document.getElementById("hudBtnClearWarble").addEventListener("click", clearWarble);
+      document.getElementById("inspBtnClearWarble").addEventListener("click", clearWarble);
+
+      // Tame Vibrato Utility (for heavy Stage 1 imports or intense warbles)
+      document.getElementById("btnTameVibrato").addEventListener("click", () => {
+        let fixed = 0;
+        for (const v of state.vectors) {
+          if (v.type === "wave" && (Number(v.modDepth) > 0.005 || Number(v.modDelay ?? 0) < 0.2)) {
+            v.modDepth = Math.min(0.0045, Number(v.modDepth) * 0.4);
+            v.modDelay = Math.max(0.32, Number(v.modDelay ?? 0));
+            fixed++;
+          }
+        }
+        const sel = state.vectors.find(v => v.id === state.selectedId);
+        if (sel && sel.type === "melodyShape" && sel.hasWarble && sel.warbleDepth > 0.01) {
+          sel.warbleDepth *= 0.5;
+          fixed++;
+        }
+        syncInspector();
+        showToast(fixed ? `Tamed vibrato/warble on ${fixed} object${fixed === 1 ? "" : "s"}` : "All vibratos already gentle");
+      });
+
+      // Inspector Action Buttons & Sliders
+      document.getElementById("btnAuditionVec").addEventListener("click", () => auditionSelectedShape());
+
+      document.getElementById("btnDuplicateVec").addEventListener("click", () => {
+        const vec = state.vectors.find(v => v.id === state.selectedId);
+        if (!vec) return;
+        const dur = getObjectScoreDuration(vec);
+        const shift = Math.max(0.5, dur);
+        const copy = {
+          ...vec,
+          id: state.nextId++,
+          t0: Math.min(state.scoreDuration - 0.2, vec.t0 + shift),
+          t1: vec.isPoint ? Math.min(state.scoreDuration - 0.2, vec.t0 + shift) : Math.min(state.scoreDuration, vec.t1 + shift)
+        };
+        if (copy.hasBezier) copy.bezierT = Math.min(copy.t1 - 0.02, copy.t0 + (vec.bezierT - vec.t0));
+        state.vectors.push(copy);
+        state.selectedId = copy.id;
+        syncInspector();
+        showToast("Cloned selected shape");
+      });
+
+      document.getElementById("btnDeleteVec").addEventListener("click", () => {
+        if (state.selectedId === null) return;
+        state.vectors = state.vectors.filter(v => v.id !== state.selectedId);
+        state.selectedId = null;
+        state.shaperSubMode = null;
+        syncInspector();
+      });
+
+      // Melody Shape Specific Sliders
+      document.getElementById("inspNoteDur").addEventListener("input", e => {
+        const vec = state.vectors.find(v => v.id === state.selectedId);
+        if (vec && vec.type === "melodyShape") {
+          vec.noteDur = Number(e.target.value);
+          syncInspector();
+        }
+      });
+
+      document.getElementById("inspQuantGrain").addEventListener("input", e => {
+        const vec = state.vectors.find(v => v.id === state.selectedId);
+        if (vec && vec.type === "melodyShape") {
+          vec.quantizeGrain = Number(e.target.value);
+          syncInspector();
+        }
+      });
+
+      document.getElementById("inspShapeWarbleDepth").addEventListener("input", e => {
+        const vec = state.vectors.find(v => v.id === state.selectedId);
+        if (vec && vec.type === "melodyShape") {
+          const d = Number(e.target.value);
+          vec.warbleDepth = d;
+          vec.hasWarble = d > 0.0005;
+          syncInspector();
+        }
+      });
+
+      document.getElementById("inspShapeWarbleRate").addEventListener("input", e => {
+        const vec = state.vectors.find(v => v.id === state.selectedId);
+        if (vec && vec.type === "melodyShape") {
+          vec.warbleRate = Number(e.target.value);
+          if (vec.warbleDepth > 0.0005) vec.hasWarble = true;
+          syncInspector();
+        }
+      });
+
+      // Shared Inspector Inputs
+      document.getElementById("inspType").addEventListener("change", e => {
+        const vec = state.vectors.find(v => v.id === state.selectedId);
+        if (!vec) return;
+        vec.type = e.target.value;
+        if (vec.type === "melodyShape") {
+          vec.isPoint = (vec.t1 - vec.t0) <= 0.02;
+          vec.p0 = snapPitch(vec.p0, state.pitchGrid);
+          vec.p1 = vec.isPoint ? vec.p0 : snapPitch(vec.p1 ?? vec.p0, state.pitchGrid);
+        }
+        syncInspector();
+      });
+
+      document.getElementById("inspVoice").addEventListener("change", e => {
+        const vec = state.vectors.find(v => v.id === state.selectedId);
+        if (vec) { vec.voice = Number(e.target.value); syncInspector(); }
+      });
+
+      document.getElementById("inspInst").addEventListener("change", e => {
+        const vec = state.vectors.find(v => v.id === state.selectedId);
+        if (vec) { vec.inst = Number(e.target.value); syncInspector(); }
+      });
+
+      document.getElementById("inspT0").addEventListener("change", e => {
+        const vec = state.vectors.find(v => v.id === state.selectedId);
+        if (!vec) return;
+        const dur = (vec.t1 ?? vec.t0) - vec.t0;
+        vec.t0 = Math.max(0, Number(e.target.value) || 0);
+        vec.t1 = vec.isPoint ? vec.t0 : Math.max(vec.t0 + 0.05, vec.t0 + dur);
+        if (vec.hasBezier) vec.bezierT = Math.max(vec.t0 + 0.02, Math.min(vec.t1 - 0.02, vec.bezierT));
+        syncInspector();
+      });
+
+      document.getElementById("inspT1").addEventListener("change", e => {
+        const vec = state.vectors.find(v => v.id === state.selectedId);
+        if (!vec) return;
+        const nt1 = Math.max(vec.t0 + 0.05, Number(e.target.value) || (vec.t0 + 0.5));
+        vec.t1 = nt1;
+        if (vec.type === "melodyShape") vec.isPoint = false;
+        if (vec.hasBezier) vec.bezierT = Math.max(vec.t0 + 0.02, Math.min(vec.t1 - 0.02, vec.bezierT));
+        syncInspector();
+      });
+
+      document.getElementById("inspP0").addEventListener("change", e => {
+        const vec = state.vectors.find(v => v.id === state.selectedId);
+        if (!vec) return;
+        vec.p0 = snapPitch(Math.max(0.8, Math.min(8.5, Number(e.target.value) || 4.0)), state.pitchGrid);
+        if (vec.type === "step" || vec.isPoint) vec.p1 = vec.p0;
+        syncInspector();
+      });
+
+      document.getElementById("inspP1").addEventListener("change", e => {
+        const vec = state.vectors.find(v => v.id === state.selectedId);
+        if (!vec) return;
+        vec.p1 = snapPitch(Math.max(0.8, Math.min(8.5, Number(e.target.value) || vec.p0)), state.pitchGrid);
+        if (vec.type === "melodyShape") vec.isPoint = false;
+        syncInspector();
+      });
+
+      document.getElementById("inspA0").addEventListener("input", e => {
+        const vec = state.vectors.find(v => v.id === state.selectedId);
+        if (vec) { vec.a0 = Number(e.target.value); syncInspector(); }
+      });
+
+      document.getElementById("inspA1").addEventListener("input", e => {
+        const vec = state.vectors.find(v => v.id === state.selectedId);
+        if (vec) { vec.a1 = Number(e.target.value); syncInspector(); }
+      });
+
+      document.getElementById("inspLegato").addEventListener("change", e => {
+        const vec = state.vectors.find(v => v.id === state.selectedId);
+        if (vec) { vec.legato = e.target.checked; syncInspector(); }
+      });
+
+      document.getElementById("inspModDepth").addEventListener("input", e => {
+        const vec = state.vectors.find(v => v.id === state.selectedId);
+        if (vec) { vec.modDepth = Number(e.target.value); syncInspector(); }
+      });
+      document.getElementById("inspModRate").addEventListener("input", e => {
+        const vec = state.vectors.find(v => v.id === state.selectedId);
+        if (vec) { vec.modRate = Number(e.target.value); syncInspector(); }
+      });
+      document.getElementById("inspModDelay").addEventListener("input", e => {
+        const vec = state.vectors.find(v => v.id === state.selectedId);
+        if (vec) { vec.modDelay = Number(e.target.value); syncInspector(); }
+      });
+
+      // Keyboard Shortcuts: Space = Play/Pause, A = Audition Shape, Delete = Remove, Esc = Exit submode
+      window.addEventListener("keydown", e => {
+        const tag = document.activeElement?.tagName;
+        if (tag === "INPUT" || tag === "SELECT" || tag === "TEXTAREA") return;
+        if (e.code === "Space") {
+          e.preventDefault();
+          if (state.isPlaying) pausePlayback();
+          else startPlayback();
+        } else if (e.key === "a" || e.key === "A") {
+          e.preventDefault();
+          auditionSelectedShape();
+        } else if (e.key === "Escape") {
+          state.shaperSubMode = null;
+          syncInspector();
+        } else if ((e.key === "Delete" || e.key === "Backspace") && state.selectedId !== null) {
+          e.preventDefault();
+          state.vectors = state.vectors.filter(v => v.id !== state.selectedId);
+          state.selectedId = null;
+          state.shaperSubMode = null;
+          syncInspector();
+        }
+      });
+    }
+
+    // =============================================================================
+    // 13. BOOTSTRAP STUDIO ON WINDOW LOAD
+    // =============================================================================
+    window.addEventListener("resize", resizeAllCanvases);
+    window.addEventListener("load", () => {
+      initUiBindings();
+      initCanvasInteractions();
+      resizeAllCanvases();
+      loadPreset("spectralDawn");
+      requestAnimationFrame(animationFrame);
+    });
+  </script>
+</body>
+</html>
